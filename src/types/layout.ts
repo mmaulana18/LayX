@@ -1,0 +1,232 @@
+export type CanvasMode = 'presentation' | 'landing' | 'brand';
+
+export type SlideArchetype =
+  | 'cover'
+  | 'agenda'
+  | 'content'
+  | 'infographic'
+  | 'divider'
+  | 'comparison'
+  | 'timeline'
+  | 'quote'
+  | 'closing';
+
+export type LayoutStructure = 'editorial' | 'bento';
+
+export type ProportionSystem =
+  | '12-col'
+  | 'thirds'
+  | 'golden'
+  | 'split-60-40'
+  | 'split-70-30';
+
+export type FocalPreference = 'typography' | 'media' | 'illustration' | 'data';
+
+export type AestheticStyle =
+  | 'minimal-editorial'
+  | 'modern-tech'
+  | 'corporate-bold'
+  | 'warm-organic'
+  | 'dark-mode';
+
+export type SurfaceStyle = 'flat' | 'outlined' | 'elevated';
+
+export type BentoHeaderPlacement = 'top' | 'left' | 'none';
+
+export type TypeScaleRatio = 1.25 | 1.333;
+
+export type ColorMode = 'auto' | 'custom';
+
+export type ElementTier = 'header' | 'hero' | 'secondary' | 'micro';
+
+export type ElementFillType =
+  | 'none'
+  | 'surface'
+  | 'surfaceAlt'
+  | 'accent'
+  | 'accentSoft'
+  | 'media';
+
+export type ElementRole =
+  | 'header'
+  | 'hero-text'
+  | 'text-card'
+  | 'metric-kpi'
+  | 'micro-stat'
+  | 'chart-bars'
+  | 'chart-progress'
+  | 'media-placeholder'
+  | 'illustration-frame'
+  | 'list-agenda'
+  | 'comparison-col'
+  | 'timeline-step'
+  | 'quote-block'
+  | 'cta-block'
+  | 'brand-logo'
+  | 'brand-swatches'
+  | 'brand-type'
+  | 'brand-grid'
+  | 'divider-numeral';
+
+export interface PaletteTokens {
+  name: string;
+  isDark: boolean;
+  /** 60% dominant canvas background */
+  background: string;
+  /** 30% structural container fill */
+  surface: string;
+  /** Alternate container fill for visual rhythm */
+  surfaceAlt: string;
+  /** 10% primary accent */
+  accent: string;
+  /** Tinted soft accent fill */
+  accentSoft: string;
+  /** Subtle hairline border */
+  border: string;
+  /** Contrast-verified primary text on background */
+  textOnBg: string;
+  /** Contrast-verified secondary text on background */
+  mutedOnBg: string;
+  /** Contrast-verified primary text on surface */
+  textOnSurface: string;
+  /** Contrast-verified secondary text on surface */
+  mutedOnSurface: string;
+  /** Contrast-verified text on accent */
+  textOnAccent: string;
+  /** Contrast-verified text on accentSoft */
+  textOnAccentSoft: string;
+}
+
+export interface VisualDNA {
+  aesthetic: AestheticStyle;
+  cornerRadius: number; // 0 to 24
+  surfaceStyle: SurfaceStyle;
+  margin: number; // 64 to 96 (8px multiples)
+  gutter: number; // 16 to 32 (8px multiples)
+  colorMode: ColorMode;
+  customBrandHex: string[]; // 1 to 3 HEX codes
+  paletteIndex: number;
+  palette: PaletteTokens;
+  headingFont: string;
+  bodyFont: string;
+  typeScale: TypeScaleRatio;
+}
+
+export interface LayoutLocks {
+  colors: boolean;
+  fonts: boolean;
+  dna: boolean;
+}
+
+export interface ChartBarDatum {
+  label: string;
+  value: number; // 0 to 100
+  displayValue: string;
+}
+
+export interface AgendaItemDatum {
+  number: string;
+  title: string;
+  detail: string;
+}
+
+export interface GeometricShapePrimitive {
+  kind: 'rect' | 'circle' | 'line' | 'pill';
+  /** Normalized 0..1 coordinates inside element */
+  nx: number;
+  ny: number;
+  nw: number;
+  nh: number;
+  colorRole: 'accent' | 'accentSoft' | 'text' | 'surfaceAlt' | 'border';
+  opacity: number;
+}
+
+export interface ElementContent {
+  eyebrow?: string;
+  title?: string;
+  subtitle?: string;
+  body?: string;
+  metricValue?: string;
+  metricLabel?: string;
+  metricDelta?: string;
+  author?: string;
+  authorRole?: string;
+  ctaPrimary?: string;
+  ctaSecondary?: string;
+  bullets?: string[];
+  bars?: ChartBarDatum[];
+  progressValue?: number;
+  progressLabel?: string;
+  agendaItems?: AgendaItemDatum[];
+  stepIndex?: string;
+  stepDate?: string;
+  mediaLabel?: string;
+  mediaRatio?: string;
+  mediaStyle?: 'editorial-frame' | 'device-mockup' | 'browser-ui' | 'architectural';
+  primitives?: GeometricShapePrimitive[];
+  swatches?: { label: string; hex: string; role: string; ratio: string }[];
+  brandName?: string;
+}
+
+export interface LayoutElement {
+  id: string;
+  /** Exact 1920x1080 coordinate space */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  tier: ElementTier;
+  role: ElementRole;
+  /** X-Ray overlay badge label: H1, H2, Body, Focal, Tier 1, etc. */
+  hierarchyTag: string;
+  fillType: ElementFillType;
+  weightScore: number;
+  align?: 'left' | 'center' | 'right';
+  content: ElementContent;
+}
+
+export interface GuideLine {
+  orientation: 'v' | 'h';
+  position: number; // in 1920 or 1080 px
+  kind: 'margin' | 'column' | 'golden' | 'third' | 'split';
+  label?: string;
+}
+
+export interface GuideOverlayData {
+  proportionSystem: ProportionSystem;
+  margin: number;
+  gutter: number;
+  focalPoint: { x: number; y: number; label: string };
+  lines: GuideLine[];
+  quadrantWeights: [number, number, number, number]; // TL, TR, BL, BR
+}
+
+export interface GeneratedSlide {
+  id: string;
+  name: string;
+  canvasMode: CanvasMode;
+  archetype: SlideArchetype;
+  structure: LayoutStructure;
+  proportionSystem: ProportionSystem;
+  bentoCount: number;
+  bentoHeader: BentoHeaderPlacement;
+  focalPreference: FocalPreference;
+  overrideDNA: boolean;
+  dna: VisualDNA;
+  elements: LayoutElement[];
+  guides: GuideOverlayData;
+  signature: string;
+  variantLabel: string;
+  createdAt: number;
+}
+
+export interface GenerationParams {
+  canvasMode: CanvasMode;
+  archetype: SlideArchetype;
+  structure: LayoutStructure;
+  proportionSystem: ProportionSystem;
+  bentoCount: number;
+  bentoHeader: BentoHeaderPlacement;
+  focalPreference: FocalPreference;
+  dna: VisualDNA;
+}

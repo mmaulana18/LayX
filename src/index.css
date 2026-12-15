@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-studio-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-studio-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-studio-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-studio-body);
+  }
+}
+
+.font-studio-display {
+  font-family: var(--font-studio-display);
+}
+
+.font-studio-mono {
+  font-family: var(--font-studio-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp custom scrollbars for studio panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(17, 19, 21, 0.16);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(17, 19, 21, 0.3);
+}

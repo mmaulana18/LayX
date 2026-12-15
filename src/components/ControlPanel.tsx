@@ -1,0 +1,765 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Lock,
+  Unlock,
+  Shuffle,
+  Plus,
+  X,
+  Search,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
+import {
+  AestheticStyle,
+  BentoHeaderPlacement,
+  CanvasMode,
+  ColorMode,
+  FocalPreference,
+  LayoutLocks,
+  LayoutStructure,
+  ProportionSystem,
+  SlideArchetype,
+  SurfaceStyle,
+  TypeScaleRatio,
+  VisualDNA,
+} from '../types/layout';
+import { ARCHETYPE_META } from '../engine/layoutGenerator';
+import { contrastRatio } from '../engine/colorEngine';
+import {
+  CURATED_FONT_PAIRINGS,
+  GOOGLE_FONTS_CATALOG,
+  loadGoogleFont,
+} from '../engine/typographyEngine';
+
+interface ControlPanelProps {
+  canvasMode: CanvasMode;
+  archetype: SlideArchetype;
+  structure: LayoutStructure;
+  proportionSystem: ProportionSystem;
+  bentoCount: number;
+  bentoHeader: BentoHeaderPlacement;
+  focalPreference: FocalPreference;
+  dna: VisualDNA;
+  locks: LayoutLocks;
+  canOverrideDNA: boolean;
+  overrideDNA: boolean;
+  onChangeArchetype: (a: SlideArchetype) => void;
+  onChangeStructure: (s: LayoutStructure) => void;
+  onChangeProportion: (p: ProportionSystem) => void;
+  onChangeBentoCount: (n: number) => void;
+  onChangeBentoHeader: (h: BentoHeaderPlacement) => void;
+  onChangeFocal: (f: FocalPreference) => void;
+  onChangeDNA: (patch: Partial<VisualDNA>) => void;
+  onShuffleColors: () => void;
+  onToggleLock: (key: keyof LayoutLocks) => void;
+  onToggleOverrideDNA: (val: boolean) => void;
+}
+
+const ARCHETYPES: SlideArchetype[] = [
+  'cover',
+  'agenda',
+  'content',
+  'infographic',
+  'divider',
+  'comparison',
+  'timeline',
+  'quote',
+  'closing',
+];
+
+const PROPORTIONS: { value: ProportionSystem; label: string }[] = [
+  { value: '12-col', label: '12-Column Grid' },
+  { value: 'golden', label: 'Golden Ratio (1:1.618)' },
+  { value: 'thirds', label: 'Rule of Thirds' },
+  { value: 'split-60-40', label: 'Asymmetric 60 / 40' },
+  { value: 'split-70-30', label: 'Asymmetric 70 / 30' },
+];
+
+const FOCALS: { value: FocalPreference; label: string }[] = [
+  { value: 'typography', label: 'Typography-Led' },
+  { value: 'media', label: 'Photo / Mockup' },
+  { value: 'illustration', label: 'Illustration' },
+  { value: 'data', label: 'Data / Chart' },
+];
+
+const AESTHETICS: { value: AestheticStyle; label: string }[] = [
+  { value: 'minimal-editorial', label: 'Minimal Editorial' },
+  { value: 'modern-tech', label: 'Modern Tech' },
+  { value: 'corporate-bold', label: 'Corporate Bold' },
+  { value: 'warm-organic', label: 'Warm Organic' },
+  { value: 'dark-mode', label: 'Dark Mode' },
+];
+
+const SURFACES: { value: SurfaceStyle; label: string }[] = [
+  { value: 'flat', label: 'Flat' },
+  { value: 'outlined', label: 'Outlined' },
+  { value: 'elevated', label: 'Elevated' },
+];
+
+export const ControlPanel: React.FC<ControlPanelProps> = ({
+  canvasMode,
+  archetype,
+  structure,
+  proportionSystem,
+  bentoCount,
+  bentoHeader,
+  focalPreference,
+  dna,
+  locks,
+  canOverrideDNA,
+  overrideDNA,
+  onChangeArchetype,
+  onChangeStructure,
+  onChangeProportion,
+  onChangeBentoCount,
+  onChangeBentoHeader,
+  onChangeFocal,
+  onChangeDNA,
+  onShuffleColors,
+  onToggleLock,
+  onToggleOverrideDNA,
+}) => {
+  const [fontPickerTarget, setFontPickerTarget] = useState<'heading' | 'body' | null>(null);
+  const [fontSearch, setFontSearch] = useState('');
+
+  const filteredFonts = useMemo(() => {
+    const q = fontSearch.trim().toLowerCase();
+    if (!q) return GOOGLE_FONTS_CATALOG;
+    return GOOGLE_FONTS_CATALOG.filter(
+      (f) => f.family.toLowerCase().includes(q) || f.category.toLowerCase().includes(q)
+    );
+  }, [fontSearch]);
+
+  const activePairingId = useMemo(() => {
+    const match = CURATED_FONT_PAIRINGS.find(
+      (p) => p.heading === dna.headingFont && p.body === dna.bodyFont
+    );
+    return match ? match.id : 'custom';
+  }, [dna.headingFont, dna.bodyFont]);
+
+  const accentContrast = contrastRatio(dna.palette.accent, dna.palette.textOnAccent).toFixed(1);
+  const bgContrast = contrastRatio(dna.palette.background, dna.palette.textOnBg).toFixed(1);
+
+  const handleHexChange = (index: number, value: string) => {
+    const next = [...dna.customBrandHex];
+    next[index] = value;
+    onChangeDNA({ customBrandHex: next, colorMode: 'custom' });
+  };
+
+  const handleAddBrandHex = () => {
+    if (dna.customBrandHex.length >= 3) return;
+    const defaults = ['#2563EB', '#0F172A', '#10B981'];
+    const next = [...dna.customBrandHex, defaults[dna.customBrandHex.length] || '#6366F1'];
+    onChangeDNA({ customBrandHex: next, colorMode: 'custom' });
+  };
+
+  const handleRemoveBrandHex = (index: number) => {
+    if (dna.customBrandHex.length <= 1) return;
+    const next = dna.customBrandHex.filter((_, i) => i !== index);
+    onChangeDNA({ customBrandHex: next, colorMode: 'custom' });
+  };
+
+  return (
+    <aside className="w-[316px] shrink-0 bg-white border-r border-[#E4E6EB] h-full overflow-y-auto">
+      <div className="divide-y divide-[#ECEEF2]">
+        {/* SECTION 1: SLIDE ARCHETYPE (Presentation Mode) */}
+        {canvasMode === 'presentation' && (
+          <section className="p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+                Slide Archetype
+              </h2>
+              <span className="text-[11px] text-[#6B7280]">{ARCHETYPE_META[archetype].shortLabel}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {ARCHETYPES.map((arch) => {
+                const active = archetype === arch;
+                return (
+                  <button
+                    key={arch}
+                    type="button"
+                    onClick={() => onChangeArchetype(arch)}
+                    className={`px-2 py-2 text-[12px] font-medium rounded-md text-left transition-colors whitespace-nowrap truncate ${
+                      active
+                        ? 'bg-[#111315] text-white'
+                        : 'bg-[#F4F5F7] text-[#374151] hover:bg-[#E9ECF0] hover:text-[#111315]'
+                    }`}
+                  >
+                    {ARCHETYPE_META[arch].shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* SECTION 2: LAYOUT STRUCTURE (Editorial vs Bento Box) */}
+        <section className="p-4 space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+              Layout Structure
+            </h2>
+            <span className="font-studio-mono text-[11px] text-[#6B7280]">
+              {structure === 'bento' ? `N = ${bentoCount} boxes` : '16:9 Grid'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4F5F7] rounded-lg">
+            <button
+              type="button"
+              onClick={() => onChangeStructure('editorial')}
+              className={`py-1.5 px-2.5 text-[12px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                structure === 'editorial'
+                  ? 'bg-white text-[#111315] shadow-xs'
+                  : 'text-[#525866] hover:text-[#111315]'
+              }`}
+            >
+              Editorial Grid
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeStructure('bento')}
+              className={`py-1.5 px-2.5 text-[12px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                structure === 'bento'
+                  ? 'bg-white text-[#111315] shadow-xs'
+                  : 'text-[#525866] hover:text-[#111315]'
+              }`}
+            >
+              Bento Box Mode
+            </button>
+          </div>
+
+          {structure === 'editorial' ? (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="proportion-select"
+                className="block text-[12px] font-medium text-[#525866]"
+              >
+                Proportion System
+              </label>
+              <select
+                id="proportion-select"
+                value={proportionSystem}
+                onChange={(e) => onChangeProportion(e.target.value as ProportionSystem)}
+                className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              >
+                {PROPORTIONS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="bento-count-range" className="text-[12px] font-medium text-[#525866]">
+                    Box Count (N)
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onChangeBentoCount(Math.max(2, bentoCount - 1))}
+                      className="w-6 h-6 flex items-center justify-center rounded border border-[#E2E5EA] text-[#111315] hover:bg-[#F4F5F7] text-xs font-medium"
+                      aria-label="Decrease box count"
+                    >
+                      -
+                    </button>
+                    <span className="w-7 text-center font-studio-mono text-[12.5px] font-semibold text-[#111315]">
+                      {bentoCount}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onChangeBentoCount(Math.min(12, bentoCount + 1))}
+                      className="w-6 h-6 flex items-center justify-center rounded border border-[#E2E5EA] text-[#111315] hover:bg-[#F4F5F7] text-xs font-medium"
+                      aria-label="Increase box count"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+                <input
+                  id="bento-count-range"
+                  type="range"
+                  min={2}
+                  max={12}
+                  step={1}
+                  value={bentoCount}
+                  onChange={(e) => onChangeBentoCount(Number(e.target.value))}
+                  className="w-full accent-[#111315] cursor-pointer"
+                />
+                <div className="flex justify-between font-studio-mono text-[10.5px] text-[#8A909E]">
+                  <span>2</span>
+                  <span>6</span>
+                  <span>12</span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="block text-[12px] font-medium text-[#525866]">Header Reservation</span>
+                <div className="grid grid-cols-3 gap-1 p-1 bg-[#F4F5F7] rounded-lg">
+                  {(['top', 'left', 'none'] as BentoHeaderPlacement[]).map((pos) => (
+                    <button
+                      key={pos}
+                      type="button"
+                      onClick={() => onChangeBentoHeader(pos)}
+                      className={`py-1 px-2 text-[11.5px] font-medium rounded-md capitalize transition-colors ${
+                        bentoHeader === pos
+                          ? 'bg-white text-[#111315] shadow-xs'
+                          : 'text-[#525866] hover:text-[#111315]'
+                      }`}
+                    >
+                      {pos}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* SECTION 3: FOCAL POINT PREFERENCE */}
+        <section className="p-4 space-y-2.5">
+          <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+            Focal Point Preference
+          </h2>
+          <div className="grid grid-cols-2 gap-1.5">
+            {FOCALS.map((fp) => {
+              const active = focalPreference === fp.value;
+              return (
+                <button
+                  key={fp.value}
+                  type="button"
+                  onClick={() => onChangeFocal(fp.value)}
+                  className={`px-2.5 py-2 text-[12px] font-medium rounded-md text-left transition-colors whitespace-nowrap truncate ${
+                    active
+                      ? 'bg-[#111315] text-white'
+                      : 'bg-[#F4F5F7] text-[#374151] hover:bg-[#E9ECF0] hover:text-[#111315]'
+                  }`}
+                >
+                  {fp.label}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* SECTION 4: STYLE & VISUAL DNA */}
+        <section className="p-4 space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+              Visual DNA & Geometry
+            </h2>
+            <button
+              type="button"
+              onClick={() => onToggleLock('dna')}
+              title={locks.dna ? 'Unlock Visual DNA' : 'Lock Visual DNA during regeneration'}
+              className={`flex items-center gap-1 text-[11.5px] font-medium px-2 py-1 rounded transition-colors ${
+                locks.dna
+                  ? 'bg-[#111315] text-white'
+                  : 'text-[#6B7280] hover:text-[#111315] hover:bg-[#F4F5F7]'
+              }`}
+            >
+              {locks.dna ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+              <span>{locks.dna ? 'Locked' : 'Lock'}</span>
+            </button>
+          </div>
+
+          {canOverrideDNA && (
+            <label className="flex items-center justify-between py-1.5 px-2.5 bg-[#F8F9FA] border border-[#E4E6EB] rounded-md cursor-pointer">
+              <span className="text-[12px] font-medium text-[#374151]">
+                Override Deck Style on Slide
+              </span>
+              <input
+                type="checkbox"
+                checked={overrideDNA}
+                onChange={(e) => onToggleOverrideDNA(e.target.checked)}
+                className="accent-[#111315] w-4 h-4 cursor-pointer"
+              />
+            </label>
+          )}
+
+          <div className="space-y-1.5">
+            <label htmlFor="aesthetic-select" className="block text-[12px] font-medium text-[#525866]">
+              Aesthetic Preset
+            </label>
+            <select
+              id="aesthetic-select"
+              value={dna.aesthetic}
+              onChange={(e) => onChangeDNA({ aesthetic: e.target.value as AestheticStyle })}
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              {AESTHETICS.map((a) => (
+                <option key={a.value} value={a.value}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-[12px] font-medium text-[#525866]">Surface Style</span>
+            <div className="grid grid-cols-3 gap-1 p-1 bg-[#F4F5F7] rounded-lg">
+              {SURFACES.map((sf) => (
+                <button
+                  key={sf.value}
+                  type="button"
+                  onClick={() => onChangeDNA({ surfaceStyle: sf.value })}
+                  className={`py-1 px-2 text-[11.5px] font-medium rounded-md transition-colors ${
+                    dna.surfaceStyle === sf.value
+                      ? 'bg-white text-[#111315] shadow-xs'
+                      : 'text-[#525866] hover:text-[#111315]'
+                  }`}
+                >
+                  {sf.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-[#525866]">
+                <span>Radius</span>
+                <span className="font-studio-mono text-[#111315]">{dna.cornerRadius}px</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={24}
+                step={4}
+                value={dna.cornerRadius}
+                onChange={(e) => onChangeDNA({ cornerRadius: Number(e.target.value) })}
+                className="w-full accent-[#111315] cursor-pointer"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-[#525866]">
+                <span>Margin</span>
+                <span className="font-studio-mono text-[#111315]">{dna.margin}px</span>
+              </div>
+              <input
+                type="range"
+                min={64}
+                max={96}
+                step={8}
+                value={dna.margin}
+                onChange={(e) => onChangeDNA({ margin: Number(e.target.value) })}
+                className="w-full accent-[#111315] cursor-pointer"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-[#525866]">
+                <span>Gutter</span>
+                <span className="font-studio-mono text-[#111315]">{dna.gutter}px</span>
+              </div>
+              <input
+                type="range"
+                min={16}
+                max={32}
+                step={8}
+                value={dna.gutter}
+                onChange={(e) => onChangeDNA({ gutter: Number(e.target.value) })}
+                className="w-full accent-[#111315] cursor-pointer"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 5: COLOR SYSTEM (60-30-10 RULE) */}
+        <section className="p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+              Color System (60-30-10)
+            </h2>
+            <button
+              type="button"
+              onClick={() => onToggleLock('colors')}
+              title={locks.colors ? 'Unlock Colors' : 'Lock Colors during regeneration'}
+              className={`flex items-center gap-1 text-[11.5px] font-medium px-2 py-1 rounded transition-colors ${
+                locks.colors
+                  ? 'bg-[#111315] text-white'
+                  : 'text-[#6B7280] hover:text-[#111315] hover:bg-[#F4F5F7]'
+              }`}
+            >
+              {locks.colors ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+              <span>{locks.colors ? 'Locked' : 'Lock'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4F5F7] rounded-lg">
+            {(['auto', 'custom'] as ColorMode[]).map((cm) => (
+              <button
+                key={cm}
+                type="button"
+                onClick={() => onChangeDNA({ colorMode: cm })}
+                className={`py-1.5 px-2 text-[12px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                  dna.colorMode === cm
+                    ? 'bg-white text-[#111315] shadow-xs'
+                    : 'text-[#525866] hover:text-[#111315]'
+                }`}
+              >
+                {cm === 'auto' ? 'Auto by Style' : 'Custom Brand Hex'}
+              </button>
+            ))}
+          </div>
+
+          {/* 60 / 30 / 10 Visual Swatch Strip */}
+          <div className="space-y-1.5">
+            <div className="flex h-7 w-full rounded-md overflow-hidden border border-[#E2E5EA]">
+              <div
+                style={{ width: '60%', backgroundColor: dna.palette.background }}
+                title={`60% Background: ${dna.palette.background}`}
+              />
+              <div
+                style={{ width: '30%', backgroundColor: dna.palette.surface }}
+                title={`30% Surface: ${dna.palette.surface}`}
+              />
+              <div
+                style={{ width: '10%', backgroundColor: dna.palette.accent }}
+                title={`10% Accent: ${dna.palette.accent}`}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-[#6B7280] font-studio-mono">
+              <span>{dna.palette.background}</span>
+              <span>{dna.palette.surface}</span>
+              <span>{dna.palette.accent}</span>
+            </div>
+            <div className="text-[11px] text-[#6B7280]">
+              WCAG Contrast · Canvas {bgContrast}:1 · Accent {accentContrast}:1
+            </div>
+          </div>
+
+          {dna.colorMode === 'auto' ? (
+            <button
+              type="button"
+              onClick={onShuffleColors}
+              className="w-full h-9 flex items-center justify-center gap-2 text-[12.5px] font-medium bg-[#F4F5F7] hover:bg-[#E9ECF0] text-[#111315] rounded-md transition-colors"
+            >
+              <Shuffle className="w-3.5 h-3.5" />
+              <span>Shuffle Colors</span>
+            </button>
+          ) : (
+            <div className="space-y-2">
+              {dna.customBrandHex.map((hex, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={/^#[0-9a-fA-F]{6}$/.test(hex) ? hex : '#2563EB'}
+                    onChange={(e) => handleHexChange(idx, e.target.value.toUpperCase())}
+                    className="w-8 h-8 rounded border border-[#E2E5EA] cursor-pointer shrink-0 p-0.5 bg-white"
+                    aria-label={`Brand color ${idx + 1}`}
+                  />
+                  <input
+                    type="text"
+                    value={hex}
+                    onChange={(e) => handleHexChange(idx, e.target.value)}
+                    placeholder="#2563EB"
+                    className="flex-1 h-8 px-2.5 font-studio-mono text-[12px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+                  />
+                  <span className="text-[11px] text-[#6B7280] w-14 shrink-0">
+                    {idx === 0 ? 'Primary' : idx === 1 ? 'Surface' : 'Alt'}
+                  </span>
+                  {dna.customBrandHex.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveBrandHex(idx)}
+                      className="p-1 text-[#6B7280] hover:text-[#DC2626]"
+                      aria-label="Remove brand color"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              {dna.customBrandHex.length < 3 && (
+                <button
+                  type="button"
+                  onClick={handleAddBrandHex}
+                  className="w-full h-8 flex items-center justify-center gap-1.5 text-[12px] font-medium text-[#374151] border border-dashed border-[#D1D5DB] hover:border-[#111315] hover:text-[#111315] rounded-md transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Brand Hex ({dna.customBrandHex.length}/3)</span>
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* SECTION 6: TYPOGRAPHY (GOOGLE FONTS ONLY) */}
+        <section className="p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+              Typography (Google Fonts)
+            </h2>
+            <button
+              type="button"
+              onClick={() => onToggleLock('fonts')}
+              title={locks.fonts ? 'Unlock Fonts' : 'Lock Fonts during regeneration'}
+              className={`flex items-center gap-1 text-[11.5px] font-medium px-2 py-1 rounded transition-colors ${
+                locks.fonts
+                  ? 'bg-[#111315] text-white'
+                  : 'text-[#6B7280] hover:text-[#111315] hover:bg-[#F4F5F7]'
+              }`}
+            >
+              {locks.fonts ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+              <span>{locks.fonts ? 'Locked' : 'Lock'}</span>
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="pairing-select" className="block text-[12px] font-medium text-[#525866]">
+              Curated Font Pairing
+            </label>
+            <select
+              id="pairing-select"
+              value={activePairingId}
+              onChange={(e) => {
+                const found = CURATED_FONT_PAIRINGS.find((p) => p.id === e.target.value);
+                if (found) {
+                  loadGoogleFont(found.heading);
+                  loadGoogleFont(found.body);
+                  onChangeDNA({ headingFont: found.heading, bodyFont: found.body });
+                }
+              }}
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              {CURATED_FONT_PAIRINGS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+              {activePairingId === 'custom' && (
+                <option value="custom">
+                  Custom: {dna.headingFont} + {dna.bodyFont}
+                </option>
+              )}
+            </select>
+          </div>
+
+          {/* Searchable Custom Heading / Body Font Overrides */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setFontSearch('');
+                setFontPickerTarget(fontPickerTarget === 'heading' ? null : 'heading');
+              }}
+              className="flex flex-col items-start p-2 rounded-md border border-[#E2E5EA] hover:border-[#111315] bg-[#F8F9FA] text-left transition-colors"
+            >
+              <span className="text-[10.5px] text-[#6B7280] flex items-center justify-between w-full">
+                Heading
+                {fontPickerTarget === 'heading' ? (
+                  <ChevronUp className="w-3 h-3" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" />
+                )}
+              </span>
+              <span className="text-[12px] font-semibold text-[#111315] truncate w-full">
+                {dna.headingFont}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFontSearch('');
+                setFontPickerTarget(fontPickerTarget === 'body' ? null : 'body');
+              }}
+              className="flex flex-col items-start p-2 rounded-md border border-[#E2E5EA] hover:border-[#111315] bg-[#F8F9FA] text-left transition-colors"
+            >
+              <span className="text-[10.5px] text-[#6B7280] flex items-center justify-between w-full">
+                Body
+                {fontPickerTarget === 'body' ? (
+                  <ChevronUp className="w-3 h-3" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" />
+                )}
+              </span>
+              <span className="text-[12px] font-semibold text-[#111315] truncate w-full">
+                {dna.bodyFont}
+              </span>
+            </button>
+          </div>
+
+          {fontPickerTarget && (
+            <div className="border border-[#E2E5EA] rounded-md bg-white overflow-hidden">
+              <div className="flex items-center gap-2 px-2.5 py-2 border-b border-[#ECEEF2]">
+                <Search className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
+                <input
+                  type="text"
+                  value={fontSearch}
+                  onChange={(e) => setFontSearch(e.target.value)}
+                  placeholder={`Search ${fontPickerTarget} Google Font...`}
+                  className="w-full text-[12px] text-[#111315] focus:outline-none"
+                  autoFocus
+                />
+              </div>
+              <div className="max-h-40 overflow-y-auto divide-y divide-[#F4F5F7]">
+                {filteredFonts.map((font) => {
+                  const selected =
+                    fontPickerTarget === 'heading'
+                      ? dna.headingFont === font.family
+                      : dna.bodyFont === font.family;
+                  return (
+                    <button
+                      key={font.family}
+                      type="button"
+                      onClick={() => {
+                        loadGoogleFont(font.family);
+                        if (fontPickerTarget === 'heading') {
+                          onChangeDNA({ headingFont: font.family });
+                        } else {
+                          onChangeDNA({ bodyFont: font.family });
+                        }
+                        setFontPickerTarget(null);
+                      }}
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 text-[12px] text-left transition-colors ${
+                        selected
+                          ? 'bg-[#111315] text-white'
+                          : 'hover:bg-[#F4F5F7] text-[#111315]'
+                      }`}
+                    >
+                      <span className="truncate">{font.family}</span>
+                      <span
+                        className={`text-[10.5px] ${
+                          selected ? 'text-white/70' : 'text-[#6B7280]'
+                        }`}
+                      >
+                        {font.category}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Modular Type Scale */}
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[12px] font-medium text-[#525866]">Modular Scale</span>
+            <div className="flex items-center gap-1 p-0.5 bg-[#F4F5F7] rounded-md">
+              {([1.25, 1.333] as TypeScaleRatio[]).map((scale) => (
+                <button
+                  key={scale}
+                  type="button"
+                  onClick={() => onChangeDNA({ typeScale: scale })}
+                  className={`px-2.5 py-1 font-studio-mono text-[11px] font-medium rounded transition-colors ${
+                    dna.typeScale === scale
+                      ? 'bg-white text-[#111315] shadow-xs'
+                      : 'text-[#525866] hover:text-[#111315]'
+                  }`}
+                >
+                  {scale}×
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      </div>
+    </aside>
+  );
+};

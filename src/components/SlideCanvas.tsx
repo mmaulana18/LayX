@@ -1,0 +1,1524 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ElementContent,
+  ElementFillType,
+  GeneratedSlide,
+  LayoutElement,
+  PaletteTokens,
+} from '../types/layout';
+import { CANVAS_H, CANVAS_W } from '../engine/mathUtils';
+import { computeAdaptiveFontSize, getModularTypeScale, loadGoogleFont } from '../engine/typographyEngine';
+import { contrastRatio } from '../engine/colorEngine';
+
+interface SlideCanvasProps {
+  slide: GeneratedSlide;
+  showXRay?: boolean;
+  interactive?: boolean;
+  fitContainer?: boolean;
+  selectedElementId?: string | null;
+  onSelectElement?: (id: string | null) => void;
+  onUpdateElementContent?: (elementId: string, patch: Partial<ElementContent>) => void;
+  className?: string;
+}
+
+function resolveElementColors(fillType: ElementFillType, palette: PaletteTokens) {
+  switch (fillType) {
+    case 'accent':
+      return {
+        bg: palette.accent,
+        text: palette.textOnAccent,
+        muted: palette.textOnAccent,
+        mutedOpacity: 0.78,
+        accent: palette.textOnAccent,
+        isFilled: true,
+      };
+    case 'accentSoft':
+      return {
+        bg: palette.accentSoft,
+        text: palette.textOnAccentSoft,
+        muted: palette.textOnAccentSoft,
+        mutedOpacity: 0.72,
+        accent: palette.accent,
+        isFilled: true,
+      };
+    case 'surface':
+      return {
+        bg: palette.surface,
+        text: palette.textOnSurface,
+        muted: palette.mutedOnSurface,
+        mutedOpacity: 1,
+        accent: palette.accent,
+        isFilled: true,
+      };
+    case 'surfaceAlt':
+      return {
+        bg: palette.surfaceAlt,
+        text: palette.textOnSurface,
+        muted: palette.mutedOnSurface,
+        mutedOpacity: 1,
+        accent: palette.accent,
+        isFilled: true,
+      };
+    case 'media':
+      return {
+        bg: palette.surfaceAlt,
+        text: palette.textOnSurface,
+        muted: palette.mutedOnSurface,
+        mutedOpacity: 1,
+        accent: palette.accent,
+        isFilled: true,
+      };
+    case 'none':
+    default:
+      return {
+        bg: 'transparent',
+        text: palette.textOnBg,
+        muted: palette.mutedOnBg,
+        mutedOpacity: 1,
+        accent: palette.accent,
+        isFilled: false,
+      };
+  }
+}
+
+function getPrimitiveColor(
+  colorRole: 'accent' | 'accentSoft' | 'text' | 'surfaceAlt' | 'border',
+  palette: PaletteTokens,
+  textFallback: string
+): string {
+  switch (colorRole) {
+    case 'accent':
+      return palette.accent;
+    case 'accentSoft':
+      return palette.accentSoft;
+    case 'surfaceAlt':
+      return palette.surface;
+    case 'border':
+      return palette.border;
+    case 'text':
+    default:
+      return textFallback;
+  }
+}
+
+export const SlideCanvas: React.FC<SlideCanvasProps> = ({
+  slide,
+  showXRay = false,
+  interactive = false,
+  fitContainer = false,
+  selectedElementId = null,
+  onSelectElement,
+  onUpdateElementContent,
+  className = '',
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.5);
+
+  const { dna, elements, guides } = slide;
+  const { palette } = dna;
+  const typeScale = getModularTypeScale(dna.typeScale);
+
+  useEffect(() => {
+    loadGoogleFont(dna.headingFont);
+    loadGoogleFont(dna.bodyFont);
+  }, [dna.headingFont, dna.bodyFont]);
+
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!node) return;
+    const updateScale = () => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setScale(Math.min(rect.width / CANVAS_W, rect.height / CANVAS_H));
+      }
+    };
+    updateScale();
+    const ro = new ResizeObserver(updateScale);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, []);
+
+  const editableProps = (
+    elId: string,
+    field: keyof ElementContent,
+    currentVal?: string
+  ): React.HTMLAttributes<HTMLElement> => {
+    if (!interactive || !onUpdateElementContent) return {};
+    return {
+      contentEditable: true,
+      suppressContentEditableWarning: true,
+      onClick: (e) => {
+        e.stopPropagation();
+        onSelectElement?.(elId);
+      },
+      onBlur: (e) => {
+        const nextText = (e.currentTarget.textContent || '').trim();
+        if (nextText !== (currentVal || '').trim()) {
+          onUpdateElementContent(elId, { [field]: nextText });
+        }
+      },
+      className: 'outline-none focus:ring-2 focus:ring-[#2563EB]/60 rounded-sm cursor-text',
+    };
+  };
+
+  const renderElementInner = (el: LayoutElement) => {
+    const colors = resolveElementColors(el.fillType, palette);
+    const padX = Math.round(Math.min(52, Math.max(24, el.w * 0.065)));
+    const padY = Math.round(Math.min(44, Math.max(20, el.h * 0.08)));
+    const alignClass =
+      el.align === 'center'
+        ? 'items-center text-center'
+        : el.align === 'right'
+        ? 'items-end text-right'
+        : 'items-start text-left';
+
+    const headingStyle: React.CSSProperties = {
+      fontFamily: `'${dna.headingFont}', sans-serif`,
+      color: colors.text,
+      lineHeight: 1.12,
+      letterSpacing: '-0.02em',
+    };
+
+    const bodyStyle: React.CSSProperties = {
+      fontFamily: `'${dna.bodyFont}', sans-serif`,
+      color: colors.muted,
+      opacity: colors.mutedOpacity,
+      lineHeight: 1.48,
+    };
+
+    const eyebrowStyle: React.CSSProperties = {
+      fontFamily: `'${dna.bodyFont}', sans-serif`,
+      color: el.fillType === 'accent' ? colors.text : colors.accent,
+      opacity: el.fillType === 'accent' ? 0.82 : 1,
+      fontSize: `${Math.max(15, Math.min(20, typeScale.eyebrow))}px`,
+      fontWeight: 600,
+      letterSpacing: '0.08em',
+    };
+
+    // 1. HEADER BLOCK
+    if (el.role === 'header') {
+      const titleSize = computeAdaptiveFontSize({
+        boxW: el.w,
+        boxH: el.h * (el.content.subtitle ? 0.52 : 0.72),
+        text: el.content.title || 'Section Title',
+        preferredPx: typeScale.h1,
+        minPx: 32,
+        maxPx: 64,
+        maxLines: el.w < 600 ? 3 : 2,
+      });
+      return (
+        <div
+          className={`w-full h-full flex flex-col justify-between ${alignClass}`}
+          style={{ padding: el.fillType === 'none' ? '4px 0' : `${padY}px ${padX}px` }}
+        >
+          <div className={`flex flex-col gap-3 w-full ${alignClass}`}>
+            {el.content.eyebrow && (
+              <div
+                style={eyebrowStyle}
+                {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}
+              >
+                {el.content.eyebrow}
+              </div>
+            )}
+            <div
+              style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
+              {el.content.title}
+            </div>
+          </div>
+          {el.content.subtitle && (
+            <div
+              style={{
+                ...bodyStyle,
+                fontSize: `${Math.min(24, Math.max(18, typeScale.body))}px`,
+                maxWidth: '58ch',
+              }}
+              {...editableProps(el.id, 'subtitle', el.content.subtitle)}
+            >
+              {el.content.subtitle}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // 2. HERO TEXT & CTA BLOCK
+    if (el.role === 'hero-text' || el.role === 'cta-block') {
+      const titleSize = computeAdaptiveFontSize({
+        boxW: el.w,
+        boxH: el.h * 0.48,
+        text: el.content.title || 'Headline',
+        preferredPx: el.h > 550 ? typeScale.display : typeScale.h1,
+        minPx: 36,
+        maxPx: 86,
+        maxLines: 3,
+      });
+      const subSize = Math.round(Math.max(19, Math.min(27, titleSize * 0.38)));
+      return (
+        <div
+          className={`w-full h-full flex flex-col justify-between ${alignClass}`}
+          style={{ padding: el.fillType === 'none' ? '12px 4px' : `${padY + 8}px ${padX + 4}px` }}
+        >
+          <div className={`flex flex-col gap-5 w-full ${alignClass}`}>
+            {el.content.eyebrow && (
+              <div
+                style={eyebrowStyle}
+                {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}
+              >
+                {el.content.eyebrow}
+              </div>
+            )}
+            <div
+              style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
+              {el.content.title}
+            </div>
+            {el.content.subtitle && (
+              <div
+                style={{
+                  ...bodyStyle,
+                  fontSize: `${subSize}px`,
+                  maxWidth: el.align === 'center' ? '52ch' : '48ch',
+                }}
+                {...editableProps(el.id, 'subtitle', el.content.subtitle)}
+              >
+                {el.content.subtitle}
+              </div>
+            )}
+          </div>
+
+          <div className={`flex flex-wrap items-center gap-4 pt-4 ${el.align === 'center' ? 'justify-center' : ''}`}>
+            {el.content.ctaPrimary && (
+              <div
+                style={{
+                  backgroundColor: el.fillType === 'accent' ? palette.textOnAccent : palette.accent,
+                  color: el.fillType === 'accent' ? palette.accent : palette.textOnAccent,
+                  borderRadius: `${Math.min(12, Math.max(4, dna.cornerRadius * 0.65))}px`,
+                  fontFamily: `'${dna.bodyFont}', sans-serif`,
+                  fontSize: '21px',
+                  fontWeight: 600,
+                  padding: '15px 32px',
+                }}
+                {...editableProps(el.id, 'ctaPrimary', el.content.ctaPrimary)}
+              >
+                {el.content.ctaPrimary}
+              </div>
+            )}
+            {el.content.ctaSecondary && (
+              <div
+                style={{
+                  border: `2px solid ${el.fillType === 'accent' ? palette.textOnAccent : palette.border}`,
+                  color: colors.text,
+                  borderRadius: `${Math.min(12, Math.max(4, dna.cornerRadius * 0.65))}px`,
+                  fontFamily: `'${dna.bodyFont}', sans-serif`,
+                  fontSize: '21px',
+                  fontWeight: 500,
+                  padding: '13px 28px',
+                }}
+                {...editableProps(el.id, 'ctaSecondary', el.content.ctaSecondary)}
+              >
+                {el.content.ctaSecondary}
+              </div>
+            )}
+            {el.content.author && (
+              <div
+                style={{
+                  ...bodyStyle,
+                  fontSize: '20px',
+                  fontWeight: 500,
+                  paddingTop: '14px',
+                  borderTop: `1px solid ${el.fillType === 'accent' ? 'rgba(255,255,255,0.28)' : palette.border}`,
+                  width: '100%',
+                }}
+                {...editableProps(el.id, 'author', el.content.author)}
+              >
+                {el.content.author}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // 3. METRIC KPI & MICRO STAT
+    if (el.role === 'metric-kpi' || el.role === 'micro-stat') {
+      const valSize = computeAdaptiveFontSize({
+        boxW: el.w,
+        boxH: el.h * 0.52,
+        text: el.content.metricValue || '99%',
+        preferredPx: el.role === 'micro-stat' ? 58 : 88,
+        minPx: 36,
+        maxPx: 112,
+        maxLines: 1,
+        charWidthFactor: 0.62,
+      });
+      const labelSize = Math.round(Math.max(17, Math.min(25, el.h * 0.1)));
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          <div className="flex items-center justify-between gap-2 w-full">
+            {el.content.eyebrow ? (
+              <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+                {el.content.eyebrow}
+              </div>
+            ) : (
+              <span />
+            )}
+            {el.content.metricDelta && (
+              <div
+                style={{
+                  fontFamily: `'${dna.bodyFont}', sans-serif`,
+                  fontSize: '16px',
+                  fontWeight: 600,
+                  color: el.fillType === 'accent' ? colors.text : colors.accent,
+                  opacity: 0.9,
+                }}
+              >
+                {el.content.metricDelta}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div
+              className="tabular-nums"
+              style={{ ...headingStyle, fontSize: `${valSize}px`, fontWeight: 700, lineHeight: 1.0 }}
+              {...editableProps(el.id, 'metricValue', el.content.metricValue)}
+            >
+              {el.content.metricValue}
+            </div>
+            <div
+              style={{ ...bodyStyle, fontSize: `${labelSize}px`, fontWeight: 500 }}
+              {...editableProps(el.id, 'metricLabel', el.content.metricLabel)}
+            >
+              {el.content.metricLabel}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 4. CHART BARS (Editable Vector Bars)
+    if (el.role === 'chart-bars') {
+      const bars = el.content.bars || [];
+      const titleSize = computeAdaptiveFontSize({
+        boxW: el.w,
+        boxH: Math.min(110, el.h * 0.24),
+        text: el.content.title || 'Performance Chart',
+        preferredPx: typeScale.h2,
+        minPx: 24,
+        maxPx: 42,
+        maxLines: 2,
+      });
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-4"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          <div className="flex flex-col gap-1.5">
+            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+            <div
+              style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
+              {el.content.title}
+            </div>
+          </div>
+
+          <div className="flex-1 flex flex-col justify-center gap-4 min-h-0">
+            {bars.map((bar, i) => (
+              <div key={bar.label + i} className="flex flex-col gap-1.5">
+                <div className="flex items-baseline justify-between gap-4">
+                  <span
+                    style={{
+                      ...bodyStyle,
+                      color: colors.text,
+                      opacity: 1,
+                      fontSize: '19px',
+                      fontWeight: 500,
+                    }}
+                  >
+                    {bar.label}
+                  </span>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      fontFamily: `'${dna.headingFont}', sans-serif`,
+                      color: i === 0 ? colors.accent : colors.text,
+                      fontSize: '20px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {bar.displayValue}
+                  </span>
+                </div>
+                <div
+                  className="w-full overflow-hidden"
+                  style={{
+                    height: '16px',
+                    backgroundColor: palette.isDark
+                      ? 'rgba(255,255,255,0.09)'
+                      : 'rgba(17,19,21,0.08)',
+                    borderRadius: `${Math.min(8, dna.cornerRadius)}px`,
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${Math.max(8, Math.min(100, bar.value))}%`,
+                      height: '100%',
+                      backgroundColor:
+                        i === 0
+                          ? colors.accent
+                          : palette.isDark
+                          ? 'rgba(255,255,255,0.34)'
+                          : 'rgba(17,19,21,0.32)',
+                      borderRadius: `${Math.min(8, dna.cornerRadius)}px`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // 5. CHART PROGRESS / INDEX GAUGE
+    if (el.role === 'chart-progress') {
+      const pct = el.content.progressValue ?? 86;
+      const bigValSize = computeAdaptiveFontSize({
+        boxW: el.w,
+        boxH: el.h * 0.45,
+        text: `${pct}%`,
+        preferredPx: 72,
+        minPx: 36,
+        maxPx: 88,
+        maxLines: 1,
+      });
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          <div className="flex flex-col gap-3">
+            <div
+              className="tabular-nums"
+              style={{ ...headingStyle, fontSize: `${bigValSize}px`, fontWeight: 700 }}
+            >
+              {pct}%
+            </div>
+            <div
+              className="w-full overflow-hidden"
+              style={{
+                height: '14px',
+                backgroundColor:
+                  el.fillType === 'accent'
+                    ? 'rgba(255,255,255,0.24)'
+                    : palette.isDark
+                    ? 'rgba(255,255,255,0.1)'
+                    : 'rgba(17,19,21,0.1)',
+                borderRadius: `${Math.min(8, dna.cornerRadius)}px`,
+              }}
+            >
+              <div
+                style={{
+                  width: `${pct}%`,
+                  height: '100%',
+                  backgroundColor: el.fillType === 'accent' ? palette.textOnAccent : palette.accent,
+                  borderRadius: `${Math.min(8, dna.cornerRadius)}px`,
+                }}
+              />
+            </div>
+            <div style={{ ...bodyStyle, fontSize: '19px', fontWeight: 500 }}>
+              {el.content.progressLabel}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 6. MEDIA PLACEHOLDER (Architectural / Browser / Device Frame)
+    if (el.role === 'media-placeholder') {
+      const isBrowser = el.content.mediaStyle === 'browser-ui';
+      const isDevice = el.content.mediaStyle === 'device-mockup';
+      return (
+        <div className="w-full h-full relative overflow-hidden flex flex-col justify-between">
+          {/* Subtle architectural diagonal grid SVG background */}
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            viewBox={`0 0 ${el.w} ${el.h}`}
+            preserveAspectRatio="none"
+          >
+            <defs>
+              <pattern
+                id={`grid-${el.id}`}
+                width="48"
+                height="48"
+                patternUnits="userSpaceOnUse"
+              >
+                <path
+                  d="M 48 0 L 0 0 0 48"
+                  fill="none"
+                  stroke={palette.border}
+                  strokeWidth="1"
+                  opacity="0.65"
+                />
+              </pattern>
+            </defs>
+            <rect width={el.w} height={el.h} fill={`url(#grid-${el.id})`} />
+            {isBrowser ? (
+              <g>
+                <rect
+                  x={el.w * 0.08}
+                  y={el.h * 0.14}
+                  width={el.w * 0.84}
+                  height={el.h * 0.72}
+                  rx={Math.min(16, dna.cornerRadius)}
+                  fill={palette.surface}
+                  stroke={palette.border}
+                  strokeWidth="2"
+                />
+                <rect
+                  x={el.w * 0.08}
+                  y={el.h * 0.14}
+                  width={el.w * 0.84}
+                  height={42}
+                  rx={Math.min(16, dna.cornerRadius)}
+                  fill={palette.background}
+                  stroke={palette.border}
+                  strokeWidth="1.5"
+                />
+                <circle cx={el.w * 0.08 + 24} cy={el.h * 0.14 + 21} r="5" fill={palette.border} />
+                <circle cx={el.w * 0.08 + 42} cy={el.h * 0.14 + 21} r="5" fill={palette.border} />
+                <circle cx={el.w * 0.08 + 60} cy={el.h * 0.14 + 21} r="5" fill={palette.border} />
+                {/* Interior wireframe layout shapes */}
+                <rect
+                  x={el.w * 0.12}
+                  y={el.h * 0.14 + 66}
+                  width={el.w * 0.24}
+                  height={el.h * 0.52}
+                  rx="8"
+                  fill={palette.accentSoft}
+                />
+                <rect
+                  x={el.w * 0.39}
+                  y={el.h * 0.14 + 66}
+                  width={el.w * 0.49}
+                  height={el.h * 0.24}
+                  rx="8"
+                  fill={palette.accent}
+                  opacity="0.88"
+                />
+                <rect
+                  x={el.w * 0.39}
+                  y={el.h * 0.14 + 66 + el.h * 0.28}
+                  width={el.w * 0.23}
+                  height={el.h * 0.24}
+                  rx="8"
+                  fill={palette.surfaceAlt}
+                />
+                <rect
+                  x={el.w * 0.65}
+                  y={el.h * 0.14 + 66 + el.h * 0.28}
+                  width={el.w * 0.23}
+                  height={el.h * 0.24}
+                  rx="8"
+                  fill={palette.surfaceAlt}
+                />
+              </g>
+            ) : isDevice ? (
+              <g>
+                <rect
+                  x={el.w * 0.14}
+                  y={el.h * 0.1}
+                  width={el.w * 0.72}
+                  height={el.h * 0.8}
+                  rx={Math.min(24, dna.cornerRadius + 4)}
+                  fill={palette.surface}
+                  stroke={palette.border}
+                  strokeWidth="2.5"
+                />
+                <circle
+                  cx={el.w * 0.5}
+                  cy={el.h * 0.48}
+                  r={Math.min(el.w, el.h) * 0.2}
+                  fill={palette.accent}
+                  opacity="0.85"
+                />
+                <rect
+                  x={el.w * 0.24}
+                  y={el.h * 0.74}
+                  width={el.w * 0.52}
+                  height="16"
+                  rx="4"
+                  fill={palette.border}
+                />
+              </g>
+            ) : (
+              <g>
+                <circle
+                  cx={el.w * 0.66}
+                  cy={el.h * 0.36}
+                  r={Math.min(el.w, el.h) * 0.24}
+                  fill={palette.accent}
+                  opacity="0.88"
+                />
+                <rect
+                  x={el.w * 0.12}
+                  y={el.h * 0.44}
+                  width={el.w * 0.5}
+                  height={el.h * 0.36}
+                  rx={Math.min(14, dna.cornerRadius)}
+                  fill={palette.surface}
+                  stroke={palette.border}
+                  strokeWidth="2"
+                />
+                <line
+                  x1="0"
+                  y1={el.h}
+                  x2={el.w}
+                  y2="0"
+                  stroke={palette.border}
+                  strokeWidth="1.5"
+                  strokeDasharray="8 8"
+                />
+              </g>
+            )}
+          </svg>
+
+          <div
+            className="relative z-10 flex items-center justify-between"
+            style={{ padding: `${padY * 0.75}px ${padX * 0.85}px` }}
+          >
+            <span style={eyebrowStyle}>{el.content.eyebrow || 'IMAGE FRAME'}</span>
+            {el.content.mediaRatio && (
+              <span
+                className="tabular-nums"
+                style={{
+                  fontFamily: `'IBM Plex Mono', monospace`,
+                  fontSize: '15px',
+                  color: colors.muted,
+                }}
+              >
+                {el.content.mediaRatio}
+              </span>
+            )}
+          </div>
+
+          <div
+            className="relative z-10 flex items-end justify-between"
+            style={{ padding: `${padY * 0.75}px ${padX * 0.85}px` }}
+          >
+            <div
+              style={{
+                ...headingStyle,
+                fontSize: '22px',
+                fontWeight: 600,
+              }}
+              {...editableProps(el.id, 'mediaLabel', el.content.mediaLabel)}
+            >
+              {el.content.mediaLabel}
+            </div>
+            <span
+              style={{
+                fontFamily: `'${dna.bodyFont}', sans-serif`,
+                fontSize: '15px',
+                color: colors.muted,
+              }}
+            >
+              Canva Editable Frame
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    // 7. ILLUSTRATION FRAME (Geometric Primitive Shapes)
+    if (el.role === 'illustration-frame') {
+      const prims = el.content.primitives || [];
+      return (
+        <div className="w-full h-full relative overflow-hidden">
+          <svg
+            className="w-full h-full"
+            viewBox={`0 0 ${el.w} ${el.h}`}
+            preserveAspectRatio="none"
+          >
+            {prims.map((p, idx) => {
+              const fill = getPrimitiveColor(p.colorRole, palette, colors.text);
+              const px = p.nx * el.w;
+              const py = p.ny * el.h;
+              const pw = p.nw * el.w;
+              const ph = p.nh * el.h;
+              if (p.kind === 'circle') {
+                const r = Math.min(pw, ph) / 2;
+                return (
+                  <circle
+                    key={idx}
+                    cx={px + pw / 2}
+                    cy={py + ph / 2}
+                    r={r}
+                    fill={fill}
+                    opacity={p.opacity}
+                  />
+                );
+              }
+              return (
+                <rect
+                  key={idx}
+                  x={px}
+                  y={py}
+                  width={pw}
+                  height={ph}
+                  rx={p.kind === 'pill' ? ph / 2 : Math.min(12, dna.cornerRadius * 0.6)}
+                  fill={fill}
+                  opacity={p.opacity}
+                />
+              );
+            })}
+          </svg>
+          {el.content.eyebrow && (
+            <div
+              className="absolute top-0 left-0"
+              style={{ padding: `${padY * 0.7}px ${padX * 0.8}px`, ...eyebrowStyle }}
+            >
+              {el.content.eyebrow}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // 8. AGENDA DIRECTORY LIST
+    if (el.role === 'list-agenda') {
+      const items = el.content.agendaItems || [];
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-4"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          <div className="flex flex-col gap-2">
+            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+            {el.content.title && (
+              <div
+                style={{ ...headingStyle, fontSize: `${typeScale.h2}px`, fontWeight: 700 }}
+                {...editableProps(el.id, 'title', el.content.title)}
+              >
+                {el.content.title}
+              </div>
+            )}
+          </div>
+          <div className="flex-1 flex flex-col justify-center divide-y" style={{ borderColor: palette.border }}>
+            {items.map((item) => (
+              <div
+                key={item.number}
+                className="flex items-baseline gap-6 py-3.5"
+                style={{ borderColor: palette.border }}
+              >
+                <span
+                  className="tabular-nums shrink-0"
+                  style={{
+                    fontFamily: `'${dna.headingFont}', sans-serif`,
+                    fontSize: '26px',
+                    fontWeight: 700,
+                    color: colors.accent,
+                  }}
+                >
+                  {item.number}
+                </span>
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <div
+                    style={{
+                      ...headingStyle,
+                      fontSize: '24px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {item.title}
+                  </div>
+                  <div style={{ ...bodyStyle, fontSize: '18px' }}>{item.detail}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // 9. COMPARISON COLUMN
+    if (el.role === 'comparison-col') {
+      const bullets = el.content.bullets || [];
+      const titleSize = computeAdaptiveFontSize({
+        boxW: el.w,
+        boxH: Math.min(130, el.h * 0.24),
+        text: el.content.title || 'Comparison',
+        preferredPx: typeScale.h2,
+        minPx: 26,
+        maxPx: 44,
+        maxLines: 2,
+      });
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-6"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          <div className="flex flex-col gap-3">
+            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+            <div
+              style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
+              {el.content.title}
+            </div>
+          </div>
+          <div className="flex-1 flex flex-col justify-center gap-5">
+            {bullets.map((b, idx) => (
+              <div key={idx} className="flex items-start gap-4">
+                <span
+                  className="tabular-nums shrink-0 mt-0.5"
+                  style={{
+                    fontFamily: `'IBM Plex Mono', monospace`,
+                    fontSize: '18px',
+                    fontWeight: 600,
+                    color: el.fillType === 'accent' ? colors.text : colors.accent,
+                  }}
+                >
+                  0{idx + 1}
+                </span>
+                <div style={{ ...bodyStyle, color: colors.text, opacity: 0.92, fontSize: '21px' }}>
+                  {b}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // 10. TIMELINE STEP / AGENDA MODULE
+    if (el.role === 'timeline-step') {
+      const titleSize = computeAdaptiveFontSize({
+        boxW: el.w,
+        boxH: el.h * 0.34,
+        text: el.content.title || 'Milestone',
+        preferredPx: typeScale.h3,
+        minPx: 22,
+        maxPx: 36,
+        maxLines: 2,
+      });
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          <div className="flex items-center justify-between gap-3 w-full">
+            <span
+              className="tabular-nums"
+              style={{
+                fontFamily: `'${dna.headingFont}', sans-serif`,
+                fontSize: `${Math.min(48, Math.max(28, el.h * 0.14))}px`,
+                fontWeight: 700,
+                color: el.fillType === 'accent' ? colors.text : colors.accent,
+                lineHeight: 1,
+              }}
+            >
+              {el.content.stepIndex}
+            </span>
+            {el.content.stepDate && (
+              <span style={{ ...eyebrowStyle, fontSize: '15px' }}>{el.content.stepDate}</span>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            <div
+              style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
+              {el.content.title}
+            </div>
+            {el.content.body && (
+              <div
+                style={{
+                  ...bodyStyle,
+                  fontSize: `${el.h < 250 ? 17 : 20}px`,
+                }}
+                {...editableProps(el.id, 'body', el.content.body)}
+              >
+                {el.content.body}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // 11. QUOTE BLOCK
+    if (el.role === 'quote-block') {
+      const quoteSize = computeAdaptiveFontSize({
+        boxW: el.w,
+        boxH: el.h * 0.58,
+        text: el.content.title || 'Quote',
+        preferredPx: typeScale.h1,
+        minPx: 30,
+        maxPx: 64,
+        maxLines: 5,
+      });
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between"
+          style={{ padding: `${padY + 14}px ${padX + 14}px` }}
+        >
+          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          <div
+            style={{
+              ...headingStyle,
+              fontSize: `${quoteSize}px`,
+              fontWeight: 600,
+              lineHeight: 1.24,
+            }}
+            {...editableProps(el.id, 'title', el.content.title)}
+          >
+            {el.content.title}
+          </div>
+          <div className="flex flex-col gap-1">
+            <div
+              style={{
+                fontFamily: `'${dna.headingFont}', sans-serif`,
+                fontSize: '24px',
+                fontWeight: 700,
+                color: colors.text,
+              }}
+              {...editableProps(el.id, 'author', el.content.author)}
+            >
+              {el.content.author}
+            </div>
+            {el.content.authorRole && (
+              <div style={{ ...bodyStyle, fontSize: '19px' }}>{el.content.authorRole}</div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // 12. SECTION DIVIDER NUMERAL
+    if (el.role === 'divider-numeral') {
+      const numSize = Math.round(Math.min(el.w * 0.45, el.h * 0.5, 220));
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          <div
+            className="tabular-nums"
+            style={{
+              ...headingStyle,
+              fontSize: `${numSize}px`,
+              fontWeight: 700,
+              lineHeight: 0.9,
+              letterSpacing: '-0.04em',
+            }}
+          >
+            {el.content.stepIndex}
+          </div>
+        </div>
+      );
+    }
+
+    // 13. BRAND GUIDELINES: LOGO CLEAR-SPACE
+    if (el.role === 'brand-logo') {
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          <div className="flex-1 flex items-center justify-center my-4">
+            <div
+              className="relative flex items-center justify-center px-14 py-9"
+              style={{
+                border: `2px dashed ${el.fillType === 'accent' ? 'rgba(255,255,255,0.45)' : palette.accent}`,
+                borderRadius: `${Math.min(12, dna.cornerRadius * 0.5)}px`,
+              }}
+            >
+              <span
+                className="absolute -top-6 left-1/2 -translate-x-1/2 tabular-nums"
+                style={{ fontFamily: `'IBM Plex Mono', monospace`, fontSize: '14px', color: colors.muted }}
+              >
+                1x clear space
+              </span>
+              <span
+                style={{
+                  ...headingStyle,
+                  fontSize: `${Math.min(72, Math.max(42, el.w * 0.09))}px`,
+                  fontWeight: 800,
+                  letterSpacing: '0.12em',
+                }}
+                {...editableProps(el.id, 'brandName', el.content.brandName)}
+              >
+                {el.content.brandName || 'MODULA'}
+              </span>
+            </div>
+          </div>
+          {el.content.subtitle && (
+            <div style={{ ...bodyStyle, fontSize: '18px' }}>{el.content.subtitle}</div>
+          )}
+        </div>
+      );
+    }
+
+    // 14. BRAND GUIDELINES: COLOR SWATCHES
+    if (el.role === 'brand-swatches') {
+      const swatches = el.content.swatches || [];
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-4"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          <div className="flex items-baseline justify-between gap-4">
+            <div style={eyebrowStyle}>{el.content.eyebrow}</div>
+            <div style={{ ...bodyStyle, fontSize: '17px' }}>{el.content.title}</div>
+          </div>
+          <div
+            className="flex-1 grid gap-4"
+            style={{
+              gridTemplateColumns:
+                el.w > el.h * 1.25
+                  ? `repeat(${swatches.length}, minmax(0, 1fr))`
+                  : 'repeat(2, minmax(0, 1fr))',
+            }}
+          >
+            {swatches.map((sw) => {
+              const swContrast = contrastRatio(sw.hex, '#FFFFFF') >= contrastRatio(sw.hex, '#111315')
+                ? '#FFFFFF'
+                : '#111315';
+              return (
+                <div
+                  key={sw.label}
+                  className="flex flex-col justify-between p-4"
+                  style={{
+                    backgroundColor: sw.hex,
+                    color: swContrast,
+                    border: `1px solid ${palette.border}`,
+                    borderRadius: `${Math.min(12, dna.cornerRadius * 0.6)}px`,
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ fontSize: '15px', fontWeight: 600 }}>{sw.label}</span>
+                    <span className="tabular-nums" style={{ fontSize: '14px', opacity: 0.78 }}>
+                      {sw.ratio}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <span
+                      className="tabular-nums"
+                      style={{ fontFamily: `'IBM Plex Mono', monospace`, fontSize: '18px', fontWeight: 600 }}
+                    >
+                      {sw.hex}
+                    </span>
+                    <span style={{ fontSize: '13px', opacity: 0.76 }}>{sw.role}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    // 15. BRAND GUIDELINES: TYPOGRAPHY SPECIMEN
+    if (el.role === 'brand-type') {
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-3"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          <div className="flex items-baseline justify-between gap-6">
+            <div
+              style={{
+                ...headingStyle,
+                fontSize: `${Math.min(116, Math.max(64, el.h * 0.34))}px`,
+                fontWeight: 700,
+                lineHeight: 0.95,
+              }}
+            >
+              Aa
+            </div>
+            <div className="flex-1 flex flex-col gap-1">
+              <div style={{ ...headingStyle, fontSize: '30px', fontWeight: 700 }}>
+                {el.content.title}
+              </div>
+              <div style={{ ...bodyStyle, fontSize: '18px' }}>{el.content.subtitle}</div>
+            </div>
+          </div>
+          <div
+            className="flex items-center justify-between pt-3"
+            style={{
+              borderTop: `1px solid ${palette.border}`,
+              fontFamily: `'IBM Plex Mono', monospace`,
+              fontSize: '15px',
+              color: colors.muted,
+            }}
+          >
+            <span>H1 {typeScale.h1}px</span>
+            <span>H2 {typeScale.h2}px</span>
+            <span>Body {typeScale.body}px</span>
+            <span>Scale {dna.typeScale}×</span>
+          </div>
+        </div>
+      );
+    }
+
+    // 16. BRAND GUIDELINES: GRID SHOWCASE
+    if (el.role === 'brand-grid') {
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-4"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          <div className="flex-1 grid grid-cols-12 gap-1.5 py-2">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div
+                key={i}
+                style={{
+                  backgroundColor:
+                    el.fillType === 'accent' ? 'rgba(255,255,255,0.22)' : palette.accentSoft,
+                  borderRadius: '3px',
+                }}
+              />
+            ))}
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <div style={{ ...headingStyle, fontSize: '26px', fontWeight: 700 }}>
+              {el.content.title}
+            </div>
+            <div style={{ ...bodyStyle, fontSize: '17px' }}>{el.content.subtitle}</div>
+          </div>
+        </div>
+      );
+    }
+
+    // 17. DEFAULT TEXT CARD
+    const cardTitleSize = computeAdaptiveFontSize({
+      boxW: el.w,
+      boxH: el.h * 0.34,
+      text: el.content.title || 'Insight',
+      preferredPx: typeScale.h2,
+      minPx: 24,
+      maxPx: 42,
+      maxLines: 2,
+    });
+    const cardBodySize = el.h < 260 ? 18 : 22;
+    return (
+      <div
+        className="w-full h-full flex flex-col justify-between"
+        style={{ padding: `${padY}px ${padX}px` }}
+      >
+        <div className="flex flex-col gap-3">
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
+          <div
+            style={{ ...headingStyle, fontSize: `${cardTitleSize}px`, fontWeight: 700 }}
+            {...editableProps(el.id, 'title', el.content.title)}
+          >
+            {el.content.title}
+          </div>
+        </div>
+        {el.content.body && (
+          <div
+            style={{ ...bodyStyle, fontSize: `${cardBodySize}px` }}
+            {...editableProps(el.id, 'body', el.content.body)}
+          >
+            {el.content.body}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const fittedW = Math.max(160, Math.floor(CANVAS_W * scale));
+  const fittedH = Math.max(90, Math.floor(CANVAS_H * scale));
+
+  return (
+    <div
+      ref={containerRef}
+      className={
+        fitContainer
+          ? `relative w-full h-full flex items-center justify-center select-none ${className}`
+          : `relative w-full aspect-video overflow-hidden select-none ${className}`
+      }
+      onClick={() => interactive && onSelectElement?.(null)}
+    >
+      <div
+        className={
+          fitContainer
+            ? 'relative overflow-hidden rounded-md border border-[#D8DCE3] shadow-[0_12px_36px_rgba(17,19,21,0.08)] bg-white'
+            : 'relative w-full h-full overflow-hidden'
+        }
+        style={fitContainer ? { width: `${fittedW}px`, height: `${fittedH}px` } : undefined}
+      >
+        <div
+          style={{
+            width: `${CANVAS_W}px`,
+            height: `${CANVAS_H}px`,
+            transform: `scale(${scale})`,
+            transformOrigin: 'top left',
+            backgroundColor: palette.background,
+            position: 'absolute',
+            top: 0,
+            left: 0,
+          }}
+        >
+        {/* Slide Elements */}
+        {elements.map((el) => {
+          const colors = resolveElementColors(el.fillType, palette);
+          const isSelected = interactive && selectedElementId === el.id;
+
+          const borderStyle =
+            el.fillType === 'none'
+              ? 'none'
+              : dna.surfaceStyle === 'outlined'
+              ? `2px solid ${palette.border}`
+              : dna.surfaceStyle === 'elevated'
+              ? `1px solid ${palette.border}`
+              : el.fillType === 'media'
+              ? `1px solid ${palette.border}`
+              : 'none';
+
+          const shadowStyle =
+            el.fillType !== 'none' && dna.surfaceStyle === 'elevated'
+              ? palette.isDark
+                ? '0 14px 36px rgba(0,0,0,0.45)'
+                : '0 14px 34px rgba(15,23,42,0.08)'
+              : 'none';
+
+          return (
+            <div
+              key={el.id}
+              onClick={(e) => {
+                if (!interactive) return;
+                e.stopPropagation();
+                onSelectElement?.(el.id);
+              }}
+              style={{
+                position: 'absolute',
+                left: `${el.x}px`,
+                top: `${el.y}px`,
+                width: `${el.w}px`,
+                height: `${el.h}px`,
+                backgroundColor: colors.bg,
+                borderRadius: `${el.fillType === 'none' ? 0 : dna.cornerRadius}px`,
+                border: borderStyle,
+                boxShadow: shadowStyle,
+                overflow: 'hidden',
+                outline: isSelected ? '3px solid #2563EB' : 'none',
+                outlineOffset: isSelected ? '3px' : '0px',
+                transition: 'outline-color 140ms ease',
+              }}
+            >
+              {renderElementInner(el)}
+            </div>
+          );
+        })}
+
+        {/* DESIGN X-RAY OVERLAY */}
+        {showXRay && (
+          <div className="absolute inset-0 pointer-events-none z-30">
+            <svg width={CANVAS_W} height={CANVAS_H} viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}>
+              {/* Safe Margin Frame */}
+              <rect
+                x={guides.margin}
+                y={guides.margin}
+                width={CANVAS_W - guides.margin * 2}
+                height={CANVAS_H - guides.margin * 2}
+                fill="none"
+                stroke="#2563EB"
+                strokeWidth="2"
+                strokeDasharray="10 8"
+                opacity="0.7"
+              />
+
+              {/* Mathematical Proportion & Grid Guide Lines */}
+              {guides.lines
+                .filter((l) => l.kind !== 'margin')
+                .map((line, i) => {
+                  const strokeColor =
+                    line.kind === 'golden'
+                      ? '#D97706'
+                      : line.kind === 'third'
+                      ? '#0D9488'
+                      : '#2563EB';
+                  if (line.orientation === 'v') {
+                    return (
+                      <g key={`v-${i}`}>
+                        <line
+                          x1={line.position}
+                          y1={guides.margin}
+                          x2={line.position}
+                          y2={CANVAS_H - guides.margin}
+                          stroke={strokeColor}
+                          strokeWidth={line.kind === 'column' ? '1.5' : '2.2'}
+                          strokeDasharray={line.kind === 'column' ? '6 6' : '12 6'}
+                          opacity={line.kind === 'column' ? '0.35' : '0.72'}
+                        />
+                        {line.label && (
+                          <text
+                            x={line.position + 8}
+                            y={guides.margin - 12}
+                            fill={strokeColor}
+                            fontSize="16"
+                            fontFamily="IBM Plex Mono, monospace"
+                            fontWeight="600"
+                          >
+                            {line.label}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  }
+                  return (
+                    <g key={`h-${i}`}>
+                      <line
+                        x1={guides.margin}
+                        y1={line.position}
+                        x2={CANVAS_W - guides.margin}
+                        y2={line.position}
+                        stroke={strokeColor}
+                        strokeWidth="2.2"
+                        strokeDasharray="12 6"
+                        opacity="0.72"
+                      />
+                      {line.label && (
+                        <text
+                          x={guides.margin - 6}
+                          y={line.position - 8}
+                          textAnchor="end"
+                          fill={strokeColor}
+                          fontSize="16"
+                          fontFamily="IBM Plex Mono, monospace"
+                          fontWeight="600"
+                        >
+                          {line.label}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+
+              {/* Element Bounding Outlines & Hierarchy Tags */}
+              {elements.map((el) => {
+                const tagColor =
+                  el.tier === 'hero'
+                    ? '#DC2626'
+                    : el.tier === 'header'
+                    ? '#2563EB'
+                    : el.tier === 'secondary'
+                    ? '#0D9488'
+                    : '#7C3AED';
+                const areaPct = Math.round(((el.w * el.h) / (CANVAS_W * CANVAS_H)) * 100);
+                return (
+                  <g key={`xray-${el.id}`}>
+                    <rect
+                      x={el.x}
+                      y={el.y}
+                      width={el.w}
+                      height={el.h}
+                      fill="none"
+                      stroke={tagColor}
+                      strokeWidth="2"
+                      opacity="0.82"
+                    />
+                    <rect
+                      x={el.x + 8}
+                      y={el.y + 8}
+                      width={Math.min(el.w - 16, 260)}
+                      height="30"
+                      rx="4"
+                      fill={tagColor}
+                      opacity="0.92"
+                    />
+                    <text
+                      x={el.x + 18}
+                      y={el.y + 28}
+                      fill="#FFFFFF"
+                      fontSize="15"
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontWeight="600"
+                    >
+                      {el.hierarchyTag} · {areaPct}%
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Primary Focal Point Target Crosshair */}
+              <g>
+                <circle
+                  cx={guides.focalPoint.x}
+                  cy={guides.focalPoint.y}
+                  r="26"
+                  fill="none"
+                  stroke="#DC2626"
+                  strokeWidth="3"
+                />
+                <circle cx={guides.focalPoint.x} cy={guides.focalPoint.y} r="6" fill="#DC2626" />
+                <line
+                  x1={guides.focalPoint.x - 42}
+                  y1={guides.focalPoint.y}
+                  x2={guides.focalPoint.x + 42}
+                  y2={guides.focalPoint.y}
+                  stroke="#DC2626"
+                  strokeWidth="2"
+                />
+                <line
+                  x1={guides.focalPoint.x}
+                  y1={guides.focalPoint.y - 42}
+                  x2={guides.focalPoint.x}
+                  y2={guides.focalPoint.y + 42}
+                  stroke="#DC2626"
+                  strokeWidth="2"
+                />
+              </g>
+            </svg>
+
+            {/* Quadrant Visual Weight Indicators */}
+            <div
+              className="absolute top-3 left-4 font-studio-mono text-[16px] font-semibold px-2.5 py-1 rounded"
+              style={{ backgroundColor: 'rgba(17,19,21,0.82)', color: '#FFFFFF' }}
+            >
+              TL Weight {guides.quadrantWeights[0]}%
+            </div>
+            <div
+              className="absolute top-3 right-4 font-studio-mono text-[16px] font-semibold px-2.5 py-1 rounded"
+              style={{ backgroundColor: 'rgba(17,19,21,0.82)', color: '#FFFFFF' }}
+            >
+              TR Weight {guides.quadrantWeights[1]}%
+            </div>
+            <div
+              className="absolute bottom-3 left-4 font-studio-mono text-[16px] font-semibold px-2.5 py-1 rounded"
+              style={{ backgroundColor: 'rgba(17,19,21,0.82)', color: '#FFFFFF' }}
+            >
+              BL Weight {guides.quadrantWeights[2]}%
+            </div>
+            <div
+              className="absolute bottom-3 right-4 font-studio-mono text-[16px] font-semibold px-2.5 py-1 rounded"
+              style={{ backgroundColor: 'rgba(17,19,21,0.82)', color: '#FFFFFF' }}
+            >
+              BR Weight {guides.quadrantWeights[3]}%
+            </div>
+          </div>
+        )}
+        </div>
+      </div>
+    </div>
+  );
+};

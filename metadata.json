@@ -1,0 +1,6 @@
+{
+  "name": "Modula — Algorithmic 16:9 & Bento Layout Generator",
+  "description": "Algorithmic 16:9 presentation, landing hero, and brand guidelines layout generator with parametric Bento Box engine and Canva-ready editable PPTX export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
