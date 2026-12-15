@@ -15,6 +15,7 @@ import {
   AestheticStyle,
   BentoHeaderPlacement,
   CanvasMode,
+  ContextSpec,
   ElementContent,
   ElementFillType,
   FocalPreference,
@@ -25,6 +26,7 @@ import {
   SlideArchetype,
   VisualDNA,
 } from './types/layout';
+import { createDefaultContextSpec } from './engine/contentBank';
 import {
   getAutoPaletteCount,
   resolvePalette,
@@ -76,7 +78,17 @@ function loadInitialState(): PersistedState {
     if (raw) {
       const parsed = JSON.parse(raw) as PersistedState;
       if (parsed?.slides?.length > 0 && parsed.deckDNA) {
-        return parsed;
+        const hydratedSlides = parsed.slides.map((s) => ({
+          ...s,
+          contextSpec: {
+            ...createDefaultContextSpec(),
+            ...(s.contextSpec || {}),
+          },
+        }));
+        return {
+          ...parsed,
+          slides: hydratedSlides,
+        };
       }
     }
   } catch {
@@ -93,6 +105,7 @@ function loadInitialState(): PersistedState {
       bentoCount: 5,
       bentoHeader: 'top',
       focalPreference: 'typography',
+      contextSpec: createDefaultContextSpec(),
       dna: deckDNA,
     },
     []
@@ -202,11 +215,15 @@ export default function App() {
         bentoCount: number;
         bentoHeader: BentoHeaderPlacement;
         focalPreference: FocalPreference;
+        contextSpec: ContextSpec;
         dna: VisualDNA;
       }>,
-      mutateUnlocked = false
+      mutateUnlocked = false,
+      preserveTopologySeed = false
     ) => {
-      pushHistory();
+      if (!preserveTopologySeed) {
+        pushHistory();
+      }
       let nextDNA = overrides?.dna ? { ...overrides.dna } : { ...activeSlide.dna };
 
       if (mutateUnlocked) {
@@ -260,6 +277,12 @@ export default function App() {
         }
       }
 
+      const nextContextSpec: ContextSpec = {
+        ...createDefaultContextSpec(),
+        ...(activeSlide.contextSpec || {}),
+        ...(overrides?.contextSpec || {}),
+      };
+
       const regenerated = generateUniqueSlide(
         {
           canvasMode: overrides?.canvasMode ?? activeSlide.canvasMode,
@@ -269,11 +292,13 @@ export default function App() {
           bentoCount: overrides?.bentoCount ?? activeSlide.bentoCount,
           bentoHeader: overrides?.bentoHeader ?? activeSlide.bentoHeader,
           focalPreference: overrides?.focalPreference ?? activeSlide.focalPreference,
+          contextSpec: nextContextSpec,
           dna: nextDNA,
         },
-        recentSignatures,
+        preserveTopologySeed ? [] : recentSignatures,
         activeSlide.id,
-        activeSlide.overrideDNA
+        activeSlide.overrideDNA,
+        preserveTopologySeed ? activeSlide.seed : undefined
       );
 
       setSlides((prev) =>
@@ -321,11 +346,13 @@ export default function App() {
               bentoCount: activeSlide.bentoCount,
               bentoHeader: activeSlide.bentoHeader,
               focalPreference: activeSlide.focalPreference,
+              contextSpec: activeSlide.contextSpec || createDefaultContextSpec(),
               dna: merged,
             },
             [],
             activeSlide.id,
-            true
+            true,
+            activeSlide.seed
           );
           setSlides((prev) => prev.map((s) => (s.id === activeSlide.id ? regen : s)));
         } else {
@@ -348,11 +375,13 @@ export default function App() {
                   bentoCount: s.bentoCount,
                   bentoHeader: s.bentoHeader,
                   focalPreference: s.focalPreference,
+                  contextSpec: s.contextSpec || createDefaultContextSpec(),
                   dna: merged,
                 },
                 [],
                 s.id,
-                false
+                false,
+                s.seed
               );
             }
             return { ...s, dna: structuredClone(merged) };
@@ -361,6 +390,25 @@ export default function App() {
       }
     },
     [activeSlide, deckDNA, pushHistory]
+  );
+
+  /** Updates Context & Content Form settings; preserves layout topology during text typing */
+  const handleChangeContextSpec = useCallback(
+    (patch: Partial<ContextSpec>) => {
+      const nextContextSpec: ContextSpec = {
+        ...createDefaultContextSpec(),
+        ...(activeSlide.contextSpec || {}),
+        ...patch,
+      };
+      const keys = Object.keys(patch) as (keyof ContextSpec)[];
+      const textOnlyUpdate =
+        keys.length > 0 &&
+        keys.every(
+          (k) => k === 'customTitle' || k === 'brandName' || k === 'chapterNumber'
+        );
+      regenerateActiveSlide({ contextSpec: nextContextSpec }, false, textOnlyUpdate);
+    },
+    [activeSlide.contextSpec, regenerateActiveSlide]
   );
 
   const handleShuffleColors = useCallback(() => {
@@ -405,6 +453,7 @@ export default function App() {
           bentoCount: opts.bentoCount ?? activeSlide.bentoCount,
           bentoHeader: activeSlide.bentoHeader,
           focalPreference: activeSlide.focalPreference,
+          contextSpec: createDefaultContextSpec(),
           dna: deckDNA, // Automatic Visual DNA Inheritance!
         },
         recentSignatures,
@@ -674,6 +723,7 @@ export default function App() {
           bentoCount={activeSlide.bentoCount}
           bentoHeader={activeSlide.bentoHeader}
           focalPreference={activeSlide.focalPreference}
+          contextSpec={activeSlide.contextSpec || createDefaultContextSpec()}
           dna={activeSlide.dna}
           locks={locks}
           canOverrideDNA={slides.length > 1}
@@ -684,6 +734,7 @@ export default function App() {
           onChangeBentoCount={(n) => regenerateActiveSlide({ bentoCount: n })}
           onChangeBentoHeader={(h) => regenerateActiveSlide({ bentoHeader: h })}
           onChangeFocal={(f) => regenerateActiveSlide({ focalPreference: f })}
+          onChangeContextSpec={handleChangeContextSpec}
           onChangeDNA={handleChangeDNA}
           onShuffleColors={handleShuffleColors}
           onToggleLock={(k) => setLocks((prev) => ({ ...prev, [k]: !prev[k] }))}

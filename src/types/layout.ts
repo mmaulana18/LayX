@@ -37,7 +37,7 @@ export type TypeScaleRatio = 1.25 | 1.333;
 
 export type ColorMode = 'auto' | 'custom';
 
-export type ElementTier = 'header' | 'hero' | 'secondary' | 'micro';
+export type ElementTier = 'header' | 'hero' | 'secondary' | 'micro' | 'connector';
 
 export type ElementFillType =
   | 'none'
@@ -55,6 +55,10 @@ export type ElementRole =
   | 'micro-stat'
   | 'chart-bars'
   | 'chart-progress'
+  | 'funnel-stage'
+  | 'gantt-track'
+  | 'connector-rail'
+  | 'comparison-table'
   | 'media-placeholder'
   | 'illustration-frame'
   | 'list-agenda'
@@ -67,6 +71,127 @@ export type ElementRole =
   | 'brand-type'
   | 'brand-grid'
   | 'divider-numeral';
+
+export type TimelineTopology =
+  | 'auto'
+  | 'horizontal-rail'
+  | 'zigzag'
+  | 'vertical-spine'
+  | 'gantt-roadmap'
+  | 'stepped'
+  | 'serpentine'
+  | 'hero-track';
+
+export type ComparisonMode =
+  | 'before-after'
+  | 'option-ab'
+  | 'pros-cons'
+  | 'tier-matrix';
+
+export type ComparisonTopology =
+  | 'auto'
+  | 'split-columns'
+  | 'asymmetric-verdict'
+  | 'feature-matrix'
+  | 'sidebar-matrix'
+  | 'versus-focal';
+
+export type InfographicTopology =
+  | 'auto'
+  | 'kpi-dashboard'
+  | 'chart-matrix'
+  | 'process-funnel'
+  | 'dual-charts'
+  | 'scorecard-ribbon';
+
+export type AgendaTopology =
+  | 'auto'
+  | 'pillar-grid'
+  | 'modular-cards'
+  | 'editorial-directory'
+  | 'horizontal-strips'
+  | 'split-columns';
+
+export type CoverTopology =
+  | 'auto'
+  | 'asymmetric-split'
+  | 'panoramic-band'
+  | 'accent-monograph'
+  | 'editorial-poster'
+  | 'gallery-frame';
+
+export type ContentTopology =
+  | 'auto'
+  | 'editorial-split'
+  | 'multi-column'
+  | 'media-kpi-narrative'
+  | 'thesis-evidence'
+  | 'sidebar-highlights';
+
+export type QuoteTopology =
+  | 'auto'
+  | 'monolith'
+  | 'visual-split'
+  | 'metric-spotlight'
+  | 'contrast-band'
+  | 'pullquote-context';
+
+export type DividerTopology =
+  | 'auto'
+  | 'contrast-block'
+  | 'minimal-center'
+  | 'golden-band'
+  | 'vertical-index'
+  | 'framed-chapter';
+
+export type ClosingTopology =
+  | 'auto'
+  | 'cta-takeaways'
+  | 'centered-summary'
+  | 'visual-contact'
+  | 'action-grid';
+
+export type LandingTopology =
+  | 'auto'
+  | 'split-proof'
+  | 'mirrored-showcase'
+  | 'centered-stack'
+  | 'editorial-cards';
+
+export type BrandTopology =
+  | 'auto'
+  | 'matrix-2x2'
+  | 'architectural-split'
+  | 'monograph-3col'
+  | 'specimen-board';
+
+/**
+ * Dynamic Context Form parameters tailored to the user's selected
+ * Canvas Mode and Slide Archetype.
+ */
+export interface ContextSpec {
+  /** Optional user-typed headline / slide topic */
+  customTitle: string;
+  /** Optional custom brand wordmark for Brand Guidelines / Cover */
+  brandName: string;
+  /** Contextual item count (e.g. 3-6 milestones, 3-8 chapters, 2-3 comparison options) */
+  itemCount: number;
+  /** Chapter numeral for Section Divider */
+  chapterNumber: string;
+  /** Specific pattern preference ('auto' lets the anti-repeat engine rotate all valid patterns) */
+  timelineTopology: TimelineTopology;
+  comparisonMode: ComparisonMode;
+  comparisonTopology: ComparisonTopology;
+  infographicTopology: InfographicTopology;
+  agendaTopology: AgendaTopology;
+  coverTopology: CoverTopology;
+  contentTopology: ContentTopology;
+  quoteTopology: QuoteTopology;
+  dividerTopology: DividerTopology;
+  closingTopology: ClosingTopology;
+  landingTopology: LandingTopology;
+  brandTopology: BrandTopology;
+}
 
 export interface PaletteTokens {
   name: string;
@@ -130,6 +255,27 @@ export interface AgendaItemDatum {
   detail: string;
 }
 
+export interface GanttRowDatum {
+  phase: string;
+  title: string;
+  startPct: number; // 0..100
+  spanPct: number; // 10..100
+  tag: string;
+  highlighted?: boolean;
+}
+
+export interface FunnelStageDatum {
+  stage: string;
+  value: string;
+  pct: number; // 20..100
+  note: string;
+}
+
+export interface ComparisonTableRow {
+  criterion: string;
+  values: string[];
+}
+
 export interface GeometricShapePrimitive {
   kind: 'rect' | 'circle' | 'line' | 'pill';
   /** Normalized 0..1 coordinates inside element */
@@ -166,6 +312,18 @@ export interface ElementContent {
   primitives?: GeometricShapePrimitive[];
   swatches?: { label: string; hex: string; role: string; ratio: string }[];
   brandName?: string;
+  /** Connector rail metadata (for Timeline tracks & flow lines) */
+  railOrientation?: 'horizontal' | 'vertical';
+  railNodes?: number[]; // normalized 0..1 positions along the spine
+  railActiveIndex?: number;
+  /** Gantt roadmap data */
+  ganttColumns?: string[];
+  ganttRows?: GanttRowDatum[];
+  /** Funnel / process stage data */
+  funnelStages?: FunnelStageDatum[];
+  /** Structured comparison table data */
+  tableHeaders?: string[];
+  tableRows?: ComparisonTableRow[];
 }
 
 export interface LayoutElement {
@@ -211,12 +369,14 @@ export interface GeneratedSlide {
   bentoCount: number;
   bentoHeader: BentoHeaderPlacement;
   focalPreference: FocalPreference;
+  contextSpec: ContextSpec;
   overrideDNA: boolean;
   dna: VisualDNA;
   elements: LayoutElement[];
   guides: GuideOverlayData;
   signature: string;
   variantLabel: string;
+  seed?: number;
   createdAt: number;
 }
 
@@ -228,5 +388,6 @@ export interface GenerationParams {
   bentoCount: number;
   bentoHeader: BentoHeaderPlacement;
   focalPreference: FocalPreference;
+  contextSpec: ContextSpec;
   dna: VisualDNA;
 }

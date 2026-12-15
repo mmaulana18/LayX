@@ -793,6 +793,342 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       );
     }
 
+    // 7B. CONNECTOR RAIL (Timeline Spine + Circular Milestone Nodes)
+    if (el.role === 'connector-rail') {
+      const orientation = el.content.railOrientation || 'horizontal';
+      const nodes = el.content.railNodes || [0.1, 0.5, 0.9];
+      const activeIdx = el.content.railActiveIndex ?? nodes.length - 1;
+      const isHoriz = orientation === 'horizontal';
+      const firstPos = nodes[0] ?? 0.1;
+      const lastPos = nodes[nodes.length - 1] ?? 0.9;
+
+      return (
+        <div className="w-full h-full pointer-events-none">
+          <svg width={el.w} height={el.h} viewBox={`0 0 ${el.w} ${el.h}`}>
+            {isHoriz ? (
+              <g>
+                <line
+                  x1={firstPos * el.w}
+                  y1={el.h / 2}
+                  x2={lastPos * el.w}
+                  y2={el.h / 2}
+                  stroke={palette.border}
+                  strokeWidth="4"
+                />
+                <line
+                  x1={firstPos * el.w}
+                  y1={el.h / 2}
+                  x2={nodes[activeIdx] * el.w}
+                  y2={el.h / 2}
+                  stroke={palette.accent}
+                  strokeWidth="4"
+                  opacity="0.85"
+                />
+                {nodes.map((pos, idx) => {
+                  const cx = pos * el.w;
+                  const cy = el.h / 2;
+                  const isAct = idx === activeIdx;
+                  return (
+                    <g key={idx}>
+                      {isAct && (
+                        <circle cx={cx} cy={cy} r="20" fill={palette.accent} opacity="0.18" />
+                      )}
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={isAct ? '11' : '9'}
+                        fill={isAct ? palette.accent : palette.background}
+                        stroke={palette.accent}
+                        strokeWidth="4"
+                      />
+                    </g>
+                  );
+                })}
+              </g>
+            ) : (
+              <g>
+                <line
+                  x1={el.w / 2}
+                  y1={firstPos * el.h}
+                  x2={el.w / 2}
+                  y2={lastPos * el.h}
+                  stroke={palette.border}
+                  strokeWidth="4"
+                />
+                <line
+                  x1={el.w / 2}
+                  y1={firstPos * el.h}
+                  x2={el.w / 2}
+                  y2={nodes[activeIdx] * el.h}
+                  stroke={palette.accent}
+                  strokeWidth="4"
+                  opacity="0.85"
+                />
+                {nodes.map((pos, idx) => {
+                  const cx = el.w / 2;
+                  const cy = pos * el.h;
+                  const isAct = idx === activeIdx;
+                  return (
+                    <g key={idx}>
+                      {isAct && (
+                        <circle cx={cx} cy={cy} r="20" fill={palette.accent} opacity="0.18" />
+                      )}
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={isAct ? '11' : '9'}
+                        fill={isAct ? palette.accent : palette.background}
+                        stroke={palette.accent}
+                        strokeWidth="4"
+                      />
+                    </g>
+                  );
+                })}
+              </g>
+            )}
+          </svg>
+        </div>
+      );
+    }
+
+    // 7C. GANTT ROADMAP TRACK (Quarterly Columns + Staggered Duration Bars)
+    if (el.role === 'gantt-track') {
+      const cols = el.content.ganttColumns || ['Q1', 'Q2', 'Q3', 'Q4'];
+      const rows = el.content.ganttRows || [];
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-4"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          <div className="flex items-center justify-between gap-4">
+            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+            <div className="grid grid-cols-4 gap-3 w-[64%]">
+              {cols.map((col) => (
+                <div
+                  key={col}
+                  className="tabular-nums"
+                  style={{
+                    fontFamily: `'IBM Plex Mono', monospace`,
+                    fontSize: '15px',
+                    fontWeight: 600,
+                    color: colors.muted,
+                  }}
+                >
+                  {col}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 flex flex-col justify-center gap-3.5 min-h-0">
+            {rows.map((row, idx) => (
+              <div
+                key={row.phase + idx}
+                className="flex items-center gap-5 py-2.5"
+                style={{ borderTop: `1px solid ${palette.border}` }}
+              >
+                <div className="w-[34%] flex items-baseline gap-3.5 shrink-0 min-w-0">
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      fontFamily: `'${dna.headingFont}', sans-serif`,
+                      fontSize: '22px',
+                      fontWeight: 700,
+                      color: row.highlighted ? colors.accent : colors.muted,
+                    }}
+                  >
+                    {row.phase}
+                  </span>
+                  <span
+                    className="truncate"
+                    style={{
+                      ...headingStyle,
+                      fontSize: '22px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {row.title}
+                  </span>
+                </div>
+
+                <div
+                  className="flex-1 relative h-11 overflow-hidden"
+                  style={{
+                    backgroundColor: palette.isDark
+                      ? 'rgba(255,255,255,0.05)'
+                      : 'rgba(17,19,21,0.04)',
+                    borderRadius: `${Math.min(10, dna.cornerRadius * 0.6)}px`,
+                  }}
+                >
+                  <div
+                    className="absolute top-1.5 bottom-1.5 flex items-center justify-between px-4"
+                    style={{
+                      left: `${row.startPct}%`,
+                      width: `${row.spanPct}%`,
+                      backgroundColor: row.highlighted ? palette.accent : palette.accentSoft,
+                      color: row.highlighted ? palette.textOnAccent : palette.textOnAccentSoft,
+                      borderRadius: `${Math.min(8, dna.cornerRadius * 0.5)}px`,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontFamily: `'${dna.bodyFont}', sans-serif`,
+                        fontSize: '15px',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {row.tag}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // 7D. CONVERSION / PROCESS FUNNEL STAGES
+    if (el.role === 'funnel-stage') {
+      const stages = el.content.funnelStages || [];
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-4"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          <div className="flex flex-col gap-1.5">
+            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+            {el.content.title && (
+              <div
+                style={{ ...headingStyle, fontSize: `${typeScale.h2}px`, fontWeight: 700 }}
+                {...editableProps(el.id, 'title', el.content.title)}
+              >
+                {el.content.title}
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 flex flex-col justify-center gap-3.5 min-h-0">
+            {stages.map((st, idx) => {
+              const isFirst = idx === 0;
+              const isLast = idx === stages.length - 1;
+              return (
+                <div key={st.stage + idx} className="flex items-center gap-5">
+                  <div className="flex-1 flex flex-col gap-1.5">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span
+                        style={{
+                          ...headingStyle,
+                          fontSize: '20px',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {st.stage}
+                      </span>
+                      <span style={{ ...bodyStyle, fontSize: '16px' }}>{st.note}</span>
+                    </div>
+                    <div
+                      className="h-9 flex items-center px-4"
+                      style={{
+                        width: `${Math.max(22, st.pct)}%`,
+                        backgroundColor: isFirst || isLast ? palette.accent : palette.accentSoft,
+                        color: isFirst || isLast ? palette.textOnAccent : palette.textOnAccentSoft,
+                        borderRadius: `${Math.min(8, dna.cornerRadius * 0.5)}px`,
+                      }}
+                    >
+                      <span
+                        className="tabular-nums"
+                        style={{
+                          fontFamily: `'IBM Plex Mono', monospace`,
+                          fontSize: '17px',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {st.value}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    // 7E. COMPARISON FEATURE MATRIX TABLE
+    if (el.role === 'comparison-table') {
+      const headers = el.content.tableHeaders || ['Criteria', 'Option A', 'Option B'];
+      const rows = el.content.tableRows || [];
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-3"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          <div className="flex-1 flex flex-col justify-center min-h-0">
+            <div
+              className="grid gap-4 pb-3.5"
+              style={{
+                gridTemplateColumns: `1.2fr repeat(${headers.length - 1}, 1fr)`,
+                borderBottom: `2px solid ${palette.border}`,
+              }}
+            >
+              {headers.map((h, i) => (
+                <div
+                  key={h + i}
+                  style={{
+                    fontFamily: `'${dna.headingFont}', sans-serif`,
+                    fontSize: '21px',
+                    fontWeight: 700,
+                    color: i === headers.length - 1 ? colors.accent : colors.text,
+                  }}
+                >
+                  {h}
+                </div>
+              ))}
+            </div>
+            <div className="divide-y" style={{ borderColor: palette.border }}>
+              {rows.map((r, rIdx) => (
+                <div
+                  key={r.criterion + rIdx}
+                  className="grid gap-4 py-4 items-center"
+                  style={{
+                    gridTemplateColumns: `1.2fr repeat(${headers.length - 1}, 1fr)`,
+                    borderColor: palette.border,
+                  }}
+                >
+                  <div
+                    style={{
+                      fontFamily: `'${dna.headingFont}', sans-serif`,
+                      fontSize: '20px',
+                      fontWeight: 600,
+                      color: colors.text,
+                    }}
+                  >
+                    {r.criterion}
+                  </div>
+                  {r.values.slice(0, headers.length - 1).map((val, vIdx) => (
+                    <div
+                      key={vIdx}
+                      style={{
+                        ...bodyStyle,
+                        color: vIdx === headers.length - 2 ? colors.text : colors.muted,
+                        fontWeight: vIdx === headers.length - 2 ? 600 : 400,
+                        fontSize: '19px',
+                      }}
+                    >
+                      {val}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     // 8. AGENDA DIRECTORY LIST
     if (el.role === 'list-agenda') {
       const items = el.content.agendaItems || [];

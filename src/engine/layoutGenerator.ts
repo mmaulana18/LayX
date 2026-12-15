@@ -30,7 +30,7 @@ export const ARCHETYPE_META: Record<
   infographic: {
     label: 'Infographic / Data',
     shortLabel: 'Infographic',
-    description: 'KPI callouts, comparison bar charts, and metric cards.',
+    description: 'KPI callouts, comparison bar charts, funnels, and metric scorecards.',
   },
   divider: {
     label: 'Section Divider',
@@ -40,12 +40,12 @@ export const ARCHETYPE_META: Record<
   comparison: {
     label: 'Comparison Matrix',
     shortLabel: 'Comparison',
-    description: 'Side-by-side matrix (Before/After, Option A/B, Pros/Cons).',
+    description: 'Side-by-side matrix (Before/After, Option A/B, Pros/Cons, Feature Table).',
   },
   timeline: {
     label: 'Timeline / Roadmap',
     shortLabel: 'Timeline',
-    description: 'Sequential horizontal or stepped milestone blocks.',
+    description: 'Sequential horizontal rail, zig-zag, vertical spine, stepped, or Gantt milestones.',
   },
   quote: {
     label: 'Quote / Callout',
@@ -59,10 +59,6 @@ export const ARCHETYPE_META: Record<
   },
 };
 
-/**
- * Generates a structural signature hash from normalized bounding boxes,
- * focal coordinates, accent placement, and split trace for anti-repeat validation.
- */
 export function computeLayoutSignature(
   elements: LayoutElement[],
   splitTrace: string
@@ -73,7 +69,7 @@ export function computeLayoutSignature(
       const ny = Math.round((el.y / CANVAS_H) * 20);
       const nw = Math.round((el.w / CANVAS_W) * 20);
       const nh = Math.round((el.h / CANVAS_H) * 20);
-      const acc = el.fillType === 'accent' ? 'A' : el.tier === 'hero' ? 'H' : 'S';
+      const acc = el.fillType === 'accent' ? 'A' : el.tier === 'hero' ? 'H' : el.role.slice(0, 2);
       return `${nx},${ny},${nw},${nh},${acc}`;
     })
     .sort()
@@ -81,12 +77,12 @@ export function computeLayoutSignature(
   return `${splitTrace}::${boxes}`;
 }
 
-/**
- * Computes structural similarity (0..1) between two layout signatures by comparing
- * quantized bounding box sets. Guarantees every click yields a genuinely distinct geometry.
- */
 function signatureSimilarity(sigA: string, sigB: string): number {
   if (sigA === sigB) return 1;
+  const traceA = sigA.split('::')[0] || '';
+  const traceB = sigB.split('::')[0] || '';
+  if (traceA === traceB) return 0.96;
+
   const boxesA = new Set((sigA.split('::')[1] || '').split('|').filter(Boolean));
   const boxesB = new Set((sigB.split('::')[1] || '').split('|').filter(Boolean));
   if (boxesA.size === 0 || boxesB.size === 0) return 0;
@@ -117,34 +113,45 @@ export function createSlideTitle(params: GenerationParams): string {
 }
 
 /**
- * Orchestrates layout generation with Anti-Repeat Signature Checking.
- * Mutates seeds and structural parameters automatically if similarity exceeds threshold.
+ * Orchestrates strict-context layout generation with Anti-Repeat Signature Checking.
+ * Guarantees consecutive clicks cycle through distinct topological layouts within the selected context.
  */
 export function generateUniqueSlide(
   params: GenerationParams,
   recentSignatures: string[],
   existingId?: string,
-  overrideDNA = false
+  overrideDNA = false,
+  fixedSeed?: number
 ): GeneratedSlide {
-  const MAX_ATTEMPTS = 14;
+  const MAX_ATTEMPTS = fixedSeed !== undefined ? 1 : 18;
   const SIMILARITY_THRESHOLD = 0.78;
+  // Prioritize avoiding immediate recent patterns (last 6) first so topologies cycle cleanly
+  const immediateRecent = recentSignatures.slice(-6);
 
   let bestCandidate: {
     elements: LayoutElement[];
     variantLabel: string;
     signature: string;
     maxSim: number;
+    seed: number;
   } | null = null;
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    seedCounter = (seedCounter + 7919 + attempt * 104729) % 2147483647;
+    let runSeed: number;
+    if (fixedSeed !== undefined) {
+      runSeed = fixedSeed;
+    } else {
+      seedCounter = (seedCounter + 7919 + attempt * 104729) % 2147483647;
+      runSeed = seedCounter;
+    }
+
     const raw =
       params.structure === 'bento'
-        ? generateBentoLayout(params, seedCounter)
-        : generateEditorialLayout(params, seedCounter);
+        ? generateBentoLayout(params, runSeed)
+        : generateEditorialLayout(params, runSeed);
 
     const signature = computeLayoutSignature(raw.elements, raw.splitTrace);
-    const maxSim = recentSignatures.reduce(
+    const maxSim = immediateRecent.reduce(
       (max, prev) => Math.max(max, signatureSimilarity(signature, prev)),
       0
     );
@@ -155,6 +162,7 @@ export function generateUniqueSlide(
         variantLabel: raw.variantLabel,
         signature,
         maxSim,
+        seed: runSeed,
       };
     }
 
@@ -181,12 +189,14 @@ export function generateUniqueSlide(
     bentoCount: params.bentoCount,
     bentoHeader: params.bentoHeader,
     focalPreference: params.focalPreference,
+    contextSpec: structuredClone(params.contextSpec),
     overrideDNA,
     dna: structuredClone(params.dna),
     elements: chosen.elements,
     guides,
     signature: chosen.signature,
     variantLabel: chosen.variantLabel,
+    seed: chosen.seed,
     createdAt: Date.now(),
   };
 }

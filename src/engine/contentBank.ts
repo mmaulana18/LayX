@@ -1,8 +1,34 @@
 import {
   AgendaItemDatum,
   ChartBarDatum,
+  ComparisonMode,
+  ComparisonTableRow,
+  ContextSpec,
+  FunnelStageDatum,
+  GanttRowDatum,
   GeometricShapePrimitive,
 } from '../types/layout';
+
+export function createDefaultContextSpec(): ContextSpec {
+  return {
+    customTitle: '',
+    brandName: 'MODULA',
+    itemCount: 4,
+    chapterNumber: '02',
+    timelineTopology: 'auto',
+    comparisonMode: 'before-after',
+    comparisonTopology: 'auto',
+    infographicTopology: 'auto',
+    agendaTopology: 'auto',
+    coverTopology: 'auto',
+    contentTopology: 'auto',
+    quoteTopology: 'auto',
+    dividerTopology: 'auto',
+    closingTopology: 'auto',
+    landingTopology: 'auto',
+    brandTopology: 'auto',
+  };
+}
 
 export const COVER_SETS = [
   {
@@ -28,46 +54,54 @@ export const COVER_SETS = [
   },
 ];
 
-export const AGENDA_SETS: {
-  eyebrow: string;
-  title: string;
-  items: AgendaItemDatum[];
-}[] = [
+export const AGENDA_ITEMS_POOL: AgendaItemDatum[] = [
+  {
+    number: '01',
+    title: 'Market Landscape & Shift',
+    detail: 'Macro adoption signals and emerging enterprise buyer expectations.',
+  },
+  {
+    number: '02',
+    title: 'Core Platform Architecture',
+    detail: 'Modular services, data integrity, and zero-downtime deployment.',
+  },
+  {
+    number: '03',
+    title: 'Customer Impact Metrics',
+    detail: 'Verified efficiency gains and retention benchmarks across cohorts.',
+  },
+  {
+    number: '04',
+    title: '2026 Delivery Roadmap',
+    detail: 'Quarterly milestones, release gates, and regional expansion.',
+  },
+  {
+    number: '05',
+    title: 'Commercial Rollout Plan',
+    detail: 'Pricing tiers, partner enablement, and launch calendar.',
+  },
+  {
+    number: '06',
+    title: 'Risk & Governance Controls',
+    detail: 'Security audits, compliance readiness, and continuity protocols.',
+  },
+  {
+    number: '07',
+    title: 'Financial Forecast',
+    detail: 'Unit economics, margin expansion, and capital allocation.',
+  },
+  {
+    number: '08',
+    title: 'Next Steps & Alignment',
+    detail: 'Decision owners, resource allocation, and Q1 kickoff targets.',
+  },
+];
+
+export const AGENDA_SETS = [
   {
     eyebrow: 'SESSION OVERVIEW',
     title: 'Key Chapters & Discussion Flow',
-    items: [
-      {
-        number: '01',
-        title: 'Market Landscape & Shift',
-        detail: 'Macro adoption signals and emerging enterprise buyer expectations.',
-      },
-      {
-        number: '02',
-        title: 'Core Platform Architecture',
-        detail: 'Modular services, data integrity, and zero-downtime deployment.',
-      },
-      {
-        number: '03',
-        title: 'Customer Impact Metrics',
-        detail: 'Verified efficiency gains and retention benchmarks across cohorts.',
-      },
-      {
-        number: '04',
-        title: '2026 Delivery Roadmap',
-        detail: 'Quarterly milestones, release gates, and regional expansion.',
-      },
-      {
-        number: '05',
-        title: 'Commercial Rollout Plan',
-        detail: 'Pricing tiers, partner enablement, and launch calendar.',
-      },
-      {
-        number: '06',
-        title: 'Next Steps & Alignment',
-        detail: 'Decision owners, resource allocation, and Q1 kickoff targets.',
-      },
-    ],
+    items: AGENDA_ITEMS_POOL,
   },
 ];
 
@@ -137,59 +171,334 @@ export const CHART_DATASETS: { title: string; eyebrow: string; bars: ChartBarDat
       { label: 'Asset Handoff', value: 59, displayValue: '59%' },
     ],
   },
+  {
+    eyebrow: 'RETENTION BY COHORT',
+    title: '12-Month Enterprise Expansion Rate',
+    bars: [
+      { label: 'Enterprise Tier', value: 96, displayValue: '134%' },
+      { label: 'Mid-Market', value: 82, displayValue: '118%' },
+      { label: 'Growth Teams', value: 71, displayValue: '109%' },
+      { label: 'Agency Partners', value: 64, displayValue: '104%' },
+    ],
+  },
 ];
+
+export const FUNNEL_STAGES_POOL: FunnelStageDatum[] = [
+  { stage: '01 · Awareness & Inbound', value: '48,200', pct: 100, note: 'Organic & partner visits' },
+  { stage: '02 · Qualified Workspaces', value: '14,600', pct: 76, note: '30.3% signup conversion' },
+  { stage: '03 · Active Deck Export', value: '8,940', pct: 56, note: '61.2% activation rate' },
+  { stage: '04 · Team Expansion', value: '3,410', pct: 38, note: 'Multi-seat adoption' },
+  { stage: '05 · Annual Enterprise', value: '1,280', pct: 24, note: '94% renewal retention' },
+];
+
+export interface ComparisonDataset {
+  eyebrow: string;
+  title: string;
+  columns: { eyebrow: string; title: string; bullets: string[] }[];
+  tableHeaders: string[];
+  tableRows: ComparisonTableRow[];
+  verdictValue: string;
+  verdictLabel: string;
+  verdictDelta: string;
+}
+
+export function getComparisonDataset(mode: ComparisonMode): ComparisonDataset {
+  if (mode === 'pros-cons') {
+    return {
+      eyebrow: 'TRADE-OFF EVALUATION',
+      title: 'Strengths & Operational Considerations',
+      columns: [
+        {
+          eyebrow: 'KEY ADVANTAGES',
+          title: 'Strategic Strengths',
+          bullets: [
+            'Instant mathematically verified layout balance on every slide',
+            'Zero visual drift across large multi-contributor decks',
+            'Automatic WCAG AA/AAA text legibility across brand palettes',
+            'Direct editable native shape export for Canva workflows',
+          ],
+        },
+        {
+          eyebrow: 'CONSIDERATIONS',
+          title: 'Constraints to Plan For',
+          bullets: [
+            'Requires defining core brand tokens upfront before scaling',
+            'Highly bespoke editorial art pieces still need manual polish',
+            'Dense tables should be split cleanly across multiple slides',
+            'Teams must align on shared Google Fonts library choices',
+          ],
+        },
+        {
+          eyebrow: 'MITIGATION',
+          title: 'Recommended Safeguards',
+          bullets: [
+            'Enable per-slide Visual DNA override for hero contrast slides',
+            'Use Design X-Ray overlay to audit focal hierarchy in seconds',
+            'Pair strict grid geometry with final copy tweaks inside Canva',
+            'Standardize 16:9 templates per department archetype',
+          ],
+        },
+      ],
+      tableHeaders: ['Dimension', 'Advantages', 'Considerations'],
+      tableRows: [
+        { criterion: 'Production Speed', values: ['Seconds per slide', 'Initial DNA setup'] },
+        { criterion: 'Grid Consistency', values: ['Strict 8px spatial math', 'Requires discipline'] },
+        { criterion: 'Brand Contrast', values: ['WCAG auto-adjusted', 'Review dark photo overlays'] },
+        { criterion: 'Canva Editing', values: ['100% native editable shapes', 'Swap media frames manually'] },
+      ],
+      verdictValue: '92% Net Gain',
+      verdictLabel: 'Faster Turnaround While Maintaining Strict Brand Governance',
+      verdictDelta: 'Recommended Rollout',
+    };
+  }
+
+  if (mode === 'option-ab') {
+    return {
+      eyebrow: 'OPTION EVALUATION',
+      title: 'Option A: Standard Grid vs. Option B: Modular Bento',
+      columns: [
+        {
+          eyebrow: 'OPTION A · EDITORIAL',
+          title: 'Classic Proportion Grid',
+          bullets: [
+            'Guided by Golden Ratio (1:1.618), Rule of Thirds, or 12-Col',
+            'Ideal for executive storytelling, keynote narratives, and quotes',
+            'Generous whitespace creates calm reading cadence',
+            'Strong single focal anchor per slide frame',
+          ],
+        },
+        {
+          eyebrow: 'OPTION B · BENTO',
+          title: 'Parametric Bento Architecture',
+          bullets: [
+            'Recursive space partitioning fits 2–12 distinct data modules',
+            'Ideal for dashboards, product showcases, and capability maps',
+            'Built-in aspect ratio guard eliminates awkward slivers',
+            'Tiered hierarchy cleanly separates Hero, Secondary, and Micro stats',
+          ],
+        },
+        {
+          eyebrow: 'OPTION C · HYBRID',
+          title: 'Mixed Deck Sequence',
+          bullets: [
+            'Open with Editorial Cover & Agenda for narrative clarity',
+            'Switch to Bento Infographic for dense KPI storytelling',
+            'Inherit unified Visual DNA across both layout paradigms',
+            'Close with clean Editorial CTA & Takeaways',
+          ],
+        },
+      ],
+      tableHeaders: ['Criteria', 'Option A (Editorial)', 'Option B (Bento)'],
+      tableRows: [
+        { criterion: 'Best Use Case', values: ['Keynote narratives & covers', 'KPI dashboards & product maps'] },
+        { criterion: 'Density Capacity', values: ['2–4 structured zones', '2–12 parametric modules'] },
+        { criterion: 'Math Foundation', values: ['Golden Ratio & 12-Column', 'Recursive BSP + Ratio Guard'] },
+        { criterion: 'Visual Rhythm', values: ['Airy editorial whitespace', 'Modular card hierarchy'] },
+      ],
+      verdictValue: 'Best Together',
+      verdictLabel: 'Combine Editorial Openings with Bento Data Slides Under Shared DNA',
+      verdictDelta: 'Hybrid Deck Standard',
+    };
+  }
+
+  if (mode === 'tier-matrix') {
+    return {
+      eyebrow: 'TIER ARCHITECTURE',
+      title: 'Capability Matrix Across Deployment Tiers',
+      columns: [
+        {
+          eyebrow: 'TIER 01 · STARTER',
+          title: 'Core Studio',
+          bullets: [
+            'All 9 presentation slide archetypes & 16:9 canvas',
+            'Auto 60–30–10 palettes & curated Google Fonts',
+            'Instant Canva-ready PPTX export per slide',
+            'Local session undo/redo & anti-repeat engine',
+          ],
+        },
+        {
+          eyebrow: 'TIER 02 · GROWTH',
+          title: 'Brand System Pro',
+          bullets: [
+            'Custom 3-HEX brand derivation & WCAG verification',
+            'Multi-slide deck builder with Visual DNA inheritance',
+            'Parametric Bento Engine up to 12 balanced boxes',
+            'Design X-Ray proportion & quadrant weight inspector',
+          ],
+        },
+        {
+          eyebrow: 'TIER 03 · ENTERPRISE',
+          title: 'Global Organization',
+          bullets: [
+            'Locked corporate typography & approved HEX governance',
+            'Dedicated Landing Hero & Brand Guidelines sheet exports',
+            'Unlimited deck sequences with consistent spatial math',
+            'Zero-latency browser-native privacy & offline execution',
+          ],
+        },
+      ],
+      tableHeaders: ['Feature', 'Starter', 'Growth', 'Enterprise'],
+      tableRows: [
+        { criterion: 'Slide Archetypes', values: ['All 9 Modes', 'All 9 + Bento', 'Full Suite + Brand'] },
+        { criterion: 'Color Governance', values: ['Auto Palettes', 'Custom Brand HEX', 'Locked Brand DNA'] },
+        { criterion: 'Grid Inspection', values: ['Safe Margins', 'Design X-Ray', 'X-Ray + Weight Math'] },
+        { criterion: 'Export Format', values: ['Editable PPTX', 'Full Deck PPTX', 'Canva-Ready PPTX'] },
+      ],
+      verdictValue: '100% Native',
+      verdictLabel: 'Every Tier Exports Editable Shapes Ready for Immediate Canva Editing',
+      verdictDelta: 'Zero Raster Lock-In',
+    };
+  }
+
+  // Default: before-after
+  return {
+    eyebrow: 'ARCHITECTURAL COMPARISON',
+    title: 'Legacy Workflow vs. Algorithmic Layout System',
+    columns: [
+      {
+        eyebrow: 'BEFORE · LEGACY',
+        title: 'Manual Slide Assembly',
+        bullets: [
+          'Inconsistent margins and ad-hoc spacing across contributors',
+          'Hours spent nudging boxes and aligning typography manually',
+          'Contrast issues and overflow errors discovered late in review',
+          'Brand guidelines drift whenever decks are duplicated',
+        ],
+      },
+      {
+        eyebrow: 'AFTER · ALGORITHMIC',
+        title: 'Parametric Grid & Bento System',
+        bullets: [
+          'Strict 8px spatial rhythm with mathematically balanced gutters',
+          'Instant non-repeating compositions tuned to visual hierarchy',
+          'Automatic WCAG contrast calculation on every surface fill',
+          'Editable Canva-ready PPTX export preserving exact fonts & HEX',
+        ],
+      },
+      {
+        eyebrow: 'MEASURED OUTCOME',
+        title: 'Team-Wide Impact',
+        bullets: [
+          '4.2× faster first-draft turnaround for pitch & strategy decks',
+          'Zero broken typography or text clipping during reviews',
+          'Unified Visual DNA inherited automatically across all slides',
+          'Consistent executive polish from slide 01 to closing CTA',
+        ],
+      },
+    ],
+    tableHeaders: ['Workflow Step', 'Before (Manual)', 'After (Algorithmic)'],
+    tableRows: [
+      { criterion: 'Grid & Spacing', values: ['Eyeballed alignments', 'Strict 8px spatial rhythm'] },
+      { criterion: 'Layout Exploration', values: ['20–40 min per draft', 'Instant unique generation'] },
+      { criterion: 'Color Contrast', values: ['Manual guesswork', 'Auto WCAG AA/AAA ink'] },
+      { criterion: 'Multi-Slide Brand', values: ['Manual copy-paste drift', 'Automatic DNA inheritance'] },
+    ],
+    verdictValue: '4.2× Faster',
+    verdictLabel: 'Verified Production Velocity Gain with Algorithmic Grids',
+    verdictDelta: 'Zero Overflow Errors',
+  };
+}
 
 export const COMPARISON_PAIR = {
   eyebrow: 'ARCHITECTURAL COMPARISON',
   title: 'Legacy Workflow vs. Algorithmic Layout System',
-  left: {
-    eyebrow: 'LEGACY APPROACH',
-    title: 'Manual Slide Assembly',
-    bullets: [
-      'Inconsistent margins and ad-hoc spacing across contributors',
-      'Hours spent nudging boxes and aligning typography manually',
-      'Contrast issues and overflow errors discovered late in review',
-      'Brand guidelines drift whenever decks are duplicated',
-    ],
-  },
-  right: {
-    eyebrow: 'ALGORITHMIC ENGINE',
-    title: 'Parametric Grid & Bento System',
-    bullets: [
-      'Strict 8px spatial rhythm with mathematically balanced gutters',
-      'Instant non-repeating compositions tuned to visual hierarchy',
-      'Automatic WCAG contrast calculation on every surface fill',
-      'Editable Canva-ready PPTX export preserving exact fonts & HEX',
-    ],
-  },
+  left: getComparisonDataset('before-after').columns[0],
+  right: getComparisonDataset('before-after').columns[1],
 };
 
 export const TIMELINE_STEPS = [
   {
     stepIndex: '01',
-    stepDate: 'Q1 · FOUNDATION',
-    title: 'Design System Audit',
-    body: 'Establish typographic scales, 60–30–10 color tokens, and baseline grid specifications.',
+    stepDate: 'PHASE 01 · Q1',
+    title: 'Discovery & Audit',
+    body: 'Establish baseline tokens, typographic scales, and audience narrative goals.',
   },
   {
     stepIndex: '02',
-    stepDate: 'Q2 · ARCHITECTURE',
-    title: 'Parametric Layout Engine',
-    body: 'Deploy binary space partitioning and visual weight balancing for automated slide drafting.',
+    stepDate: 'PHASE 02 · Q2',
+    title: 'Core Architecture',
+    body: 'Build parametric grid geometry, modular components, and contrast validation.',
   },
   {
     stepIndex: '03',
-    stepDate: 'Q3 · INTEGRATION',
-    title: 'Canva & Deck Pipeline',
-    body: 'Enable native shape export and team-wide style inheritance across presentation decks.',
+    stepDate: 'PHASE 03 · Q3',
+    title: 'Pilot & Validation',
+    body: 'Run live deck testing across design and strategy squads with Canva handoff.',
   },
   {
     stepIndex: '04',
-    stepDate: 'Q4 · SCALE',
-    title: 'Global Brand Rollout',
-    body: 'Standardize external pitch decks, landing headers, and partner brand sheets worldwide.',
+    stepDate: 'PHASE 04 · Q4',
+    title: 'Global Rollout',
+    body: 'Standardize pitch decks, landing headers, and partner brand sheets company-wide.',
+  },
+  {
+    stepIndex: '05',
+    stepDate: 'PHASE 05 · NEXT',
+    title: 'Automation & Scale',
+    body: 'Expand modular archetype libraries and continuous design-system governance.',
+  },
+  {
+    stepIndex: '06',
+    stepDate: 'PHASE 06 · HORIZON',
+    title: 'Ecosystem Maturity',
+    body: 'Unify cross-regional brand telemetry, executive reporting, and partner kits.',
+  },
+  {
+    stepIndex: '07',
+    stepDate: 'PHASE 07 · EXPAND',
+    title: 'Multi-Brand Kits',
+    body: 'Support subsidiary palettes and localized typographic hierarchies seamlessly.',
+  },
+  {
+    stepIndex: '08',
+    stepDate: 'PHASE 08 · OPTIMIZE',
+    title: 'Continuous Refinement',
+    body: 'Measure production velocity gains and iterate core layout grammars quarterly.',
+  },
+  {
+    stepIndex: '09',
+    stepDate: 'PHASE 09 · ENABLE',
+    title: 'Team Certification',
+    body: 'Onboard regional leads with curated blueprint libraries and QA checklists.',
+  },
+  {
+    stepIndex: '10',
+    stepDate: 'PHASE 10 · REVIEW',
+    title: 'Annual Audit',
+    body: 'Benchmark deck consistency, accessibility compliance, and brand recall metrics.',
+  },
+  {
+    stepIndex: '11',
+    stepDate: 'PHASE 11 · EVOLVE',
+    title: 'System v2 Spec',
+    body: 'Introduce next-generation interactive storytelling modules and spatial templates.',
+  },
+  {
+    stepIndex: '12',
+    stepDate: 'PHASE 12 · ARCHIVE',
+    title: 'Milestone Review',
+    body: 'Publish annual impact report and lock next-year strategic roadmap priorities.',
   },
 ];
+
+export function buildGanttRows(count: number): { columns: string[]; rows: GanttRowDatum[] } {
+  const n = Math.max(3, Math.min(6, count));
+  const columns = ['Q1 · Foundation', 'Q2 · Build', 'Q3 · Launch', 'Q4 · Scale'];
+  const spanStep = Math.round(78 / n);
+  const rows: GanttRowDatum[] = TIMELINE_STEPS.slice(0, n).map((st, idx) => {
+    const startPct = Math.min(72, Math.round((idx / n) * 68));
+    const spanPct = Math.min(100 - startPct, Math.max(24, spanStep + 16));
+    return {
+      phase: st.stepIndex,
+      title: st.title,
+      startPct,
+      spanPct,
+      tag: st.stepDate.split('·')[1]?.trim() || `M${idx + 1}`,
+      highlighted: idx === n - 1,
+    };
+  });
+  return { columns, rows };
+}
 
 export const QUOTE_SETS = [
   {
@@ -219,6 +528,7 @@ export const CLOSING_CONTENT = {
     'Mathematically balanced 16:9 grids with zero visual drift',
     'Unified typography and WCAG-safe color tokens across every slide',
     '100% editable native shapes ready for instant Canva refinement',
+    'Instant context-aware layouts tailored to every narrative goal',
   ],
 };
 
@@ -233,6 +543,7 @@ export const LANDING_HERO_CONTENT = {
     { value: '1920×1080', label: 'Native 16:9 Canvas' },
     { value: '60/30/10', label: 'Color Contrast Math' },
     { value: '100%', label: 'Canva Editable PPTX' },
+    { value: '<10ms', label: 'Algorithmic Speed' },
   ],
 };
 

@@ -11,15 +11,28 @@ import {
 } from 'lucide-react';
 import {
   AestheticStyle,
+  AgendaTopology,
   BentoHeaderPlacement,
+  BrandTopology,
   CanvasMode,
+  ClosingTopology,
   ColorMode,
+  ComparisonMode,
+  ComparisonTopology,
+  ContentTopology,
+  ContextSpec,
+  CoverTopology,
+  DividerTopology,
   FocalPreference,
+  InfographicTopology,
+  LandingTopology,
   LayoutLocks,
   LayoutStructure,
   ProportionSystem,
+  QuoteTopology,
   SlideArchetype,
   SurfaceStyle,
+  TimelineTopology,
   TypeScaleRatio,
   VisualDNA,
 } from '../types/layout';
@@ -39,6 +52,7 @@ interface ControlPanelProps {
   bentoCount: number;
   bentoHeader: BentoHeaderPlacement;
   focalPreference: FocalPreference;
+  contextSpec: ContextSpec;
   dna: VisualDNA;
   locks: LayoutLocks;
   canOverrideDNA: boolean;
@@ -49,6 +63,7 @@ interface ControlPanelProps {
   onChangeBentoCount: (n: number) => void;
   onChangeBentoHeader: (h: BentoHeaderPlacement) => void;
   onChangeFocal: (f: FocalPreference) => void;
+  onChangeContextSpec: (patch: Partial<ContextSpec>) => void;
   onChangeDNA: (patch: Partial<VisualDNA>) => void;
   onShuffleColors: () => void;
   onToggleLock: (key: keyof LayoutLocks) => void;
@@ -96,6 +111,32 @@ const SURFACES: { value: SurfaceStyle; label: string }[] = [
   { value: 'elevated', label: 'Elevated' },
 ];
 
+function getItemCountMeta(canvasMode: CanvasMode, archetype: SlideArchetype): {
+  show: boolean;
+  label: string;
+  min: number;
+  max: number;
+} {
+  if (canvasMode === 'landing') return { show: true, label: 'Proof / Feature Count', min: 2, max: 4 };
+  if (canvasMode === 'brand') return { show: false, label: '', min: 2, max: 4 };
+  switch (archetype) {
+    case 'timeline':
+      return { show: true, label: 'Milestones', min: 3, max: 6 };
+    case 'agenda':
+      return { show: true, label: 'Chapters', min: 3, max: 8 };
+    case 'comparison':
+      return { show: true, label: 'Options / Columns', min: 2, max: 3 };
+    case 'infographic':
+      return { show: true, label: 'Metrics / Stages', min: 3, max: 6 };
+    case 'content':
+      return { show: true, label: 'Content Points', min: 2, max: 4 };
+    case 'closing':
+      return { show: true, label: 'Takeaways', min: 2, max: 4 };
+    default:
+      return { show: false, label: '', min: 2, max: 4 };
+  }
+}
+
 export const ControlPanel: React.FC<ControlPanelProps> = ({
   canvasMode,
   archetype,
@@ -104,6 +145,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   bentoCount,
   bentoHeader,
   focalPreference,
+  contextSpec,
   dna,
   locks,
   canOverrideDNA,
@@ -114,6 +156,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onChangeBentoCount,
   onChangeBentoHeader,
   onChangeFocal,
+  onChangeContextSpec,
   onChangeDNA,
   onShuffleColors,
   onToggleLock,
@@ -139,6 +182,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
   const accentContrast = contrastRatio(dna.palette.accent, dna.palette.textOnAccent).toFixed(1);
   const bgContrast = contrastRatio(dna.palette.background, dna.palette.textOnBg).toFixed(1);
+  const countMeta = getItemCountMeta(canvasMode, archetype);
 
   const handleHexChange = (index: number, value: string) => {
     const next = [...dna.customBrandHex];
@@ -157,6 +201,249 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     if (dna.customBrandHex.length <= 1) return;
     const next = dna.customBrandHex.filter((_, i) => i !== index);
     onChangeDNA({ customBrandHex: next, colorMode: 'custom' });
+  };
+
+  const clampedItemCount = Math.max(
+    countMeta.min,
+    Math.min(countMeta.max, contextSpec.itemCount)
+  );
+
+  const renderPatternSelector = () => {
+    if (structure === 'bento') return null;
+
+    if (canvasMode === 'landing') {
+      return (
+        <div className="space-y-1.5">
+          <label className="block text-[12px] font-medium text-[#525866]">Hero Pattern</label>
+          <select
+            value={contextSpec.landingTopology}
+            onChange={(e) =>
+              onChangeContextSpec({ landingTopology: e.target.value as LandingTopology })
+            }
+            className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+          >
+            <option value="auto">Auto Rotate All (4 Patterns)</option>
+            <option value="split-proof">Split Hero + Proof Strip</option>
+            <option value="mirrored-showcase">Mirrored Device Showcase</option>
+            <option value="centered-stack">Centered Product Stack</option>
+            <option value="editorial-cards">Hero Banner + Feature Cards</option>
+          </select>
+        </div>
+      );
+    }
+
+    if (canvasMode === 'brand') {
+      return (
+        <div className="space-y-1.5">
+          <label className="block text-[12px] font-medium text-[#525866]">Sheet Pattern</label>
+          <select
+            value={contextSpec.brandTopology}
+            onChange={(e) =>
+              onChangeContextSpec({ brandTopology: e.target.value as BrandTopology })
+            }
+            className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+          >
+            <option value="auto">Auto Rotate All (4 Patterns)</option>
+            <option value="matrix-2x2">2×2 Spec Matrix</option>
+            <option value="architectural-split">Architectural Split</option>
+            <option value="monograph-3col">3-Column Monograph</option>
+            <option value="specimen-board">Specimen Board</option>
+          </select>
+        </div>
+      );
+    }
+
+    switch (archetype) {
+      case 'timeline':
+        return (
+          <div className="space-y-1.5">
+            <label className="block text-[12px] font-medium text-[#525866]">Timeline Pattern</label>
+            <select
+              value={contextSpec.timelineTopology}
+              onChange={(e) =>
+                onChangeContextSpec({ timelineTopology: e.target.value as TimelineTopology })
+              }
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              <option value="auto">Auto Rotate All (7 Timelines)</option>
+              <option value="horizontal-rail">Horizontal Connector Rail</option>
+              <option value="zigzag">Alternating Zig-Zag Spine</option>
+              <option value="vertical-spine">Vertical Pillar Spine</option>
+              <option value="gantt-roadmap">Gantt Duration Roadmap</option>
+              <option value="stepped">Stepped Ascending Escalation</option>
+              <option value="serpentine">2-Row Serpentine S-Flow</option>
+              <option value="hero-track">Hero Milestone + Track</option>
+            </select>
+          </div>
+        );
+
+      case 'comparison':
+        return (
+          <div className="space-y-1.5">
+            <label className="block text-[12px] font-medium text-[#525866]">Comparison Pattern</label>
+            <select
+              value={contextSpec.comparisonTopology}
+              onChange={(e) =>
+                onChangeContextSpec({ comparisonTopology: e.target.value as ComparisonTopology })
+              }
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="split-columns">Balanced Split Columns</option>
+              <option value="feature-matrix">Structured Feature Matrix Table</option>
+              <option value="asymmetric-verdict">Asymmetric Split + Verdict</option>
+              <option value="sidebar-matrix">Sidebar + Dual Columns</option>
+              <option value="versus-focal">Head-to-Head Versus Split</option>
+            </select>
+          </div>
+        );
+
+      case 'infographic':
+        return (
+          <div className="space-y-1.5">
+            <label className="block text-[12px] font-medium text-[#525866]">Data Layout Pattern</label>
+            <select
+              value={contextSpec.infographicTopology}
+              onChange={(e) =>
+                onChangeContextSpec({ infographicTopology: e.target.value as InfographicTopology })
+              }
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="kpi-dashboard">KPI Ribbon + Chart + Gauge</option>
+              <option value="process-funnel">Conversion / Process Funnel</option>
+              <option value="chart-matrix">Bar Chart + 2×2 Metric Matrix</option>
+              <option value="dual-charts">Dual Comparative Bar Charts</option>
+              <option value="scorecard-ribbon">Executive Scorecard + Wide Chart</option>
+            </select>
+          </div>
+        );
+
+      case 'agenda':
+        return (
+          <div className="space-y-1.5">
+            <label className="block text-[12px] font-medium text-[#525866]">Agenda Pattern</label>
+            <select
+              value={contextSpec.agendaTopology}
+              onChange={(e) =>
+                onChangeContextSpec({ agendaTopology: e.target.value as AgendaTopology })
+              }
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="pillar-grid">Accent Pillar + Chapter Grid</option>
+              <option value="modular-cards">Modular Chapter Cards</option>
+              <option value="editorial-directory">Visual + Editorial Directory</option>
+              <option value="horizontal-strips">Horizontal Index Strips</option>
+              <option value="split-columns">Dual Directory Columns</option>
+            </select>
+          </div>
+        );
+
+      case 'cover':
+        return (
+          <div className="space-y-1.5">
+            <label className="block text-[12px] font-medium text-[#525866]">Cover Pattern</label>
+            <select
+              value={contextSpec.coverTopology}
+              onChange={(e) =>
+                onChangeContextSpec({ coverTopology: e.target.value as CoverTopology })
+              }
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="asymmetric-split">Asymmetric Title + Visual</option>
+              <option value="panoramic-band">Panoramic Visual Band</option>
+              <option value="accent-monograph">Bold Accent Monograph</option>
+              <option value="editorial-poster">Swiss Typographic Poster</option>
+              <option value="gallery-frame">Left Gallery Frame Split</option>
+            </select>
+          </div>
+        );
+
+      case 'content':
+        return (
+          <div className="space-y-1.5">
+            <label className="block text-[12px] font-medium text-[#525866]">Content Pattern</label>
+            <select
+              value={contextSpec.contentTopology}
+              onChange={(e) =>
+                onChangeContextSpec({ contentTopology: e.target.value as ContentTopology })
+              }
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="editorial-split">Editorial Split + Visual</option>
+              <option value="multi-column">Multi-Column Insights</option>
+              <option value="media-kpi-narrative">Media + Narrative & KPIs</option>
+              <option value="thesis-evidence">Top Thesis + Evidence Row</option>
+              <option value="sidebar-highlights">Sidebar Pillar + Highlights</option>
+            </select>
+          </div>
+        );
+
+      case 'divider':
+        return (
+          <div className="space-y-1.5">
+            <label className="block text-[12px] font-medium text-[#525866]">Divider Pattern</label>
+            <select
+              value={contextSpec.dividerTopology}
+              onChange={(e) =>
+                onChangeContextSpec({ dividerTopology: e.target.value as DividerTopology })
+              }
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="contrast-block">Contrast Chapter Block</option>
+              <option value="minimal-center">Minimalist Center</option>
+              <option value="golden-band">Golden Ratio Band</option>
+              <option value="vertical-index">Right Vertical Index</option>
+              <option value="framed-chapter">Framed Chapter + Visual Strip</option>
+            </select>
+          </div>
+        );
+
+      case 'quote':
+        return (
+          <div className="space-y-1.5">
+            <label className="block text-[12px] font-medium text-[#525866]">Quote Pattern</label>
+            <select
+              value={contextSpec.quoteTopology}
+              onChange={(e) =>
+                onChangeContextSpec({ quoteTopology: e.target.value as QuoteTopology })
+              }
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="monolith">Monolith Statement Frame</option>
+              <option value="visual-split">Visual + Contrast Quote</option>
+              <option value="metric-spotlight">Hero Metric + Statement</option>
+              <option value="contrast-band">Contrast Band + Proof Strip</option>
+              <option value="pullquote-context">Pullquote + Context Stack</option>
+            </select>
+          </div>
+        );
+
+      case 'closing':
+        return (
+          <div className="space-y-1.5">
+            <label className="block text-[12px] font-medium text-[#525866]">Closing Pattern</label>
+            <select
+              value={contextSpec.closingTopology}
+              onChange={(e) =>
+                onChangeContextSpec({ closingTopology: e.target.value as ClosingTopology })
+              }
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            >
+              <option value="auto">Auto Rotate All (4 Patterns)</option>
+              <option value="cta-takeaways">CTA Split + Takeaways</option>
+              <option value="centered-summary">Centered CTA + Summary Row</option>
+              <option value="visual-contact">Visual Anchor + Contact CTA</option>
+              <option value="action-grid">Action & Contact Grid</option>
+            </select>
+          </div>
+        );
+    }
   };
 
   return (
@@ -192,6 +479,119 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
           </section>
         )}
+
+        {/* SECTION 1B: DYNAMIC CONTEXT & CONTENT FORM */}
+        <section className="p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+              Context & Content Form
+            </h2>
+            <span className="text-[11px] text-[#6B7280]">Strict Context</span>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="custom-title-input" className="block text-[12px] font-medium text-[#525866]">
+              Slide Headline / Topic
+            </label>
+            <input
+              id="custom-title-input"
+              type="text"
+              value={contextSpec.customTitle}
+              onChange={(e) => onChangeContextSpec({ customTitle: e.target.value })}
+              placeholder={
+                archetype === 'timeline'
+                  ? 'e.g. 2026 Product Launch Roadmap'
+                  : archetype === 'comparison'
+                  ? 'e.g. Plan A vs. Enterprise Architecture'
+                  : 'Optional custom title...'
+              }
+              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#2563EB]"
+            />
+          </div>
+
+          {(canvasMode === 'brand' || (canvasMode === 'presentation' && archetype === 'cover')) && (
+            <div className="space-y-1.5">
+              <label htmlFor="brand-name-input" className="block text-[12px] font-medium text-[#525866]">
+                Brand Wordmark
+              </label>
+              <input
+                id="brand-name-input"
+                type="text"
+                value={contextSpec.brandName}
+                onChange={(e) => onChangeContextSpec({ brandName: e.target.value })}
+                placeholder="MODULA"
+                className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              />
+            </div>
+          )}
+
+          {canvasMode === 'presentation' && archetype === 'divider' && (
+            <div className="space-y-1.5">
+              <label htmlFor="chapter-num-input" className="block text-[12px] font-medium text-[#525866]">
+                Chapter Number
+              </label>
+              <input
+                id="chapter-num-input"
+                type="text"
+                maxLength={4}
+                value={contextSpec.chapterNumber}
+                onChange={(e) => onChangeContextSpec({ chapterNumber: e.target.value })}
+                placeholder="02"
+                className="w-full h-9 px-2.5 font-studio-mono text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              />
+            </div>
+          )}
+
+          {canvasMode === 'presentation' && archetype === 'comparison' && (
+            <div className="space-y-1.5">
+              <label className="block text-[12px] font-medium text-[#525866]">Comparison Type</label>
+              <select
+                value={contextSpec.comparisonMode}
+                onChange={(e) =>
+                  onChangeContextSpec({ comparisonMode: e.target.value as ComparisonMode })
+                }
+                className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              >
+                <option value="before-after">Before vs. After</option>
+                <option value="option-ab">Option A vs. Option B</option>
+                <option value="pros-cons">Pros vs. Cons</option>
+                <option value="tier-matrix">3-Tier Capability Matrix</option>
+              </select>
+            </div>
+          )}
+
+          {countMeta.show && structure === 'editorial' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] font-medium text-[#525866]">{countMeta.label}</span>
+                <span className="font-studio-mono text-[12px] font-semibold text-[#111315]">
+                  {clampedItemCount}
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                {Array.from(
+                  { length: countMeta.max - countMeta.min + 1 },
+                  (_, i) => countMeta.min + i
+                ).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => onChangeContextSpec({ itemCount: n })}
+                    className={`flex-1 h-7 font-studio-mono text-[12px] font-medium rounded transition-colors ${
+                      clampedItemCount === n
+                        ? 'bg-[#111315] text-white'
+                        : 'bg-[#F4F5F7] text-[#374151] hover:bg-[#E9ECF0]'
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {renderPatternSelector()}
+        </section>
 
         {/* SECTION 2: LAYOUT STRUCTURE (Editorial vs Bento Box) */}
         <section className="p-4 space-y-3.5">
@@ -507,7 +907,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             ))}
           </div>
 
-          {/* 60 / 30 / 10 Visual Swatch Strip */}
           <div className="space-y-1.5">
             <div className="flex h-7 w-full rounded-md overflow-hidden border border-[#E2E5EA]">
               <div
@@ -640,7 +1039,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </select>
           </div>
 
-          {/* Searchable Custom Heading / Body Font Overrides */}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -738,7 +1136,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
           )}
 
-          {/* Modular Type Scale */}
           <div className="flex items-center justify-between pt-1">
             <span className="text-[12px] font-medium text-[#525866]">Modular Scale</span>
             <div className="flex items-center gap-1 p-0.5 bg-[#F4F5F7] rounded-md">
