@@ -99,10 +99,13 @@ const FOCALS: { value: FocalPreference; label: string }[] = [
 
 const AESTHETICS: { value: AestheticStyle; label: string }[] = [
   { value: 'minimal-editorial', label: 'Minimal Editorial' },
-  { value: 'modern-tech', label: 'Modern Tech' },
-  { value: 'corporate-bold', label: 'Corporate Bold' },
+  { value: 'modern-tech', label: 'Clean Tech Bento' },
+  { value: 'swiss-brutalist', label: 'Swiss Brutalist' },
+  { value: 'color-block-mosaic', label: 'Color-Block Mosaic' },
+  { value: 'editorial-magazine', label: 'Editorial Magazine' },
+  { value: 'corporate-bold', label: 'Corporate Narrative' },
   { value: 'warm-organic', label: 'Warm Organic' },
-  { value: 'dark-mode', label: 'Dark Mode' },
+  { value: 'dark-mode', label: 'Dark Studio' },
 ];
 
 const SURFACES: { value: SurfaceStyle; label: string }[] = [
@@ -222,8 +225,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             }
             className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
           >
-            <option value="auto">Auto Rotate All (4 Patterns)</option>
+            <option value="auto">Auto Generate (Unlimited Variations)</option>
             <option value="split-proof">Split Hero + Proof Strip</option>
+            <option value="dual-device-grid">Dual Device Showcase + Proof</option>
             <option value="mirrored-showcase">Mirrored Device Showcase</option>
             <option value="centered-stack">Centered Product Stack</option>
             <option value="editorial-cards">Hero Banner + Feature Cards</option>
@@ -243,7 +247,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             }
             className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
           >
-            <option value="auto">Auto Rotate All (4 Patterns)</option>
+            <option value="auto">Auto Generate (Unlimited Variations)</option>
+            <option value="poster-specimen">Typographic Specimen Poster</option>
             <option value="matrix-2x2">2×2 Spec Matrix</option>
             <option value="architectural-split">Architectural Split</option>
             <option value="monograph-3col">3-Column Monograph</option>
@@ -265,8 +270,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               }
               className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
             >
-              <option value="auto">Auto Rotate All (7 Timelines)</option>
+              <option value="auto">Auto Generate (Unlimited Timelines)</option>
               <option value="horizontal-rail">Horizontal Connector Rail</option>
+              <option value="arc-growth">Curved Growth Arc Trajectory</option>
               <option value="zigzag">Alternating Zig-Zag Spine</option>
               <option value="vertical-spine">Vertical Pillar Spine</option>
               <option value="gantt-roadmap">Gantt Duration Roadmap</option>
@@ -288,7 +294,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               }
               className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
             >
-              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="split-columns">Balanced Split Columns</option>
               <option value="feature-matrix">Structured Feature Matrix Table</option>
               <option value="asymmetric-verdict">Asymmetric Split + Verdict</option>
@@ -309,7 +315,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               }
               className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
             >
-              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="auto">Auto Generate (Unlimited Data Layouts)</option>
+              <option value="staircase-growth">Staircase Ascending KPIs</option>
+              <option value="mosaic-numbers">Color-Block Number Mosaic</option>
               <option value="kpi-dashboard">KPI Ribbon + Chart + Gauge</option>
               <option value="process-funnel">Conversion / Process Funnel</option>
               <option value="chart-matrix">Bar Chart + 2×2 Metric Matrix</option>
@@ -330,7 +338,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               }
               className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
             >
-              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="pillar-grid">Accent Pillar + Chapter Grid</option>
               <option value="modular-cards">Modular Chapter Cards</option>
               <option value="editorial-directory">Visual + Editorial Directory</option>
@@ -351,7 +359,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               }
               className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
             >
-              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="auto">Auto Generate (Unlimited Covers)</option>
+              <option value="color-block-mosaic">Bold Color-Block Mosaic</option>
+              <option value="device-hero">Device Showcase Hero</option>
               <option value="asymmetric-split">Asymmetric Title + Visual</option>
               <option value="panoramic-band">Panoramic Visual Band</option>
               <option value="accent-monograph">Bold Accent Monograph</option>
@@ -372,7 +382,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               }
               className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
             >
-              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="auto">Auto Generate (Unlimited Variations)</option>
+              <option value="icon-matrix">Geometric Icon Matrix (2×3)</option>
+              <option value="device-showcase">Device Showcase + Highlights</option>
               <option value="editorial-split">Editorial Split + Visual</option>
               <option value="multi-column">Multi-Column Insights</option>
               <option value="media-kpi-narrative">Media + Narrative & KPIs</option>
@@ -393,7 +405,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               }
               className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
             >
-              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="contrast-block">Contrast Chapter Block</option>
               <option value="minimal-center">Minimalist Center</option>
               <option value="golden-band">Golden Ratio Band</option>
@@ -414,7 +426,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               }
               className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
             >
-              <option value="auto">Auto Rotate All (5 Patterns)</option>
+              <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="monolith">Monolith Statement Frame</option>
               <option value="visual-split">Visual + Contrast Quote</option>
               <option value="metric-spotlight">Hero Metric + Statement</option>
@@ -435,7 +447,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               }
               className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
             >
-              <option value="auto">Auto Rotate All (4 Patterns)</option>
+              <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="cta-takeaways">CTA Split + Takeaways</option>
               <option value="centered-summary">Centered CTA + Summary Row</option>
               <option value="visual-contact">Visual Anchor + Contact CTA</option>

@@ -10,6 +10,8 @@ import {
   ChevronDown,
   Check,
   Shuffle,
+  LayoutGrid,
+  Square,
 } from 'lucide-react';
 import {
   AestheticStyle,
@@ -36,6 +38,9 @@ import {
   loadGoogleFont,
 } from './engine/typographyEngine';
 import {
+  ARCHETYPE_META,
+  ExploreWallCard,
+  generateExploreWallBatch,
   generateUniqueSlide,
 } from './engine/layoutGenerator';
 import { exportSlidesToPptx } from './engine/pptxExporter';
@@ -43,6 +48,7 @@ import { CANVAS_H, CANVAS_W } from './engine/mathUtils';
 import { SlideCanvas } from './components/SlideCanvas';
 import { ControlPanel } from './components/ControlPanel';
 import { DeckFilmstrip } from './components/DeckFilmstrip';
+import { ExploreWall } from './components/ExploreWall';
 
 const STORAGE_KEY = 'modula_studio_deck_v1';
 
@@ -137,6 +143,9 @@ export default function App() {
     dna: true,
   });
   const [showXRay, setShowXRay] = useState(false);
+  const [viewMode, setViewMode] = useState<'canvas' | 'explore'>('canvas');
+  const [exploreWorldStyles, setExploreWorldStyles] = useState(true);
+  const [exploreCards, setExploreCards] = useState<ExploreWallCard[]>([]);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportState, setExportState] = useState<'idle' | 'exporting' | 'done'>('idle');
@@ -231,6 +240,9 @@ export default function App() {
           const aesthetics: AestheticStyle[] = [
             'minimal-editorial',
             'modern-tech',
+            'swiss-brutalist',
+            'color-block-mosaic',
+            'editorial-magazine',
             'corporate-bold',
             'warm-organic',
             'dark-mode',
@@ -552,6 +564,109 @@ export default function App() {
     [activeSlide.id, pushHistory]
   );
 
+  const buildExploreParams = useCallback(
+    () => ({
+      canvasMode: activeSlide.canvasMode,
+      archetype: activeSlide.archetype,
+      structure: activeSlide.structure,
+      proportionSystem: activeSlide.proportionSystem,
+      bentoCount: activeSlide.bentoCount,
+      bentoHeader: activeSlide.bentoHeader,
+      focalPreference: activeSlide.focalPreference,
+      contextSpec: activeSlide.contextSpec || createDefaultContextSpec(),
+      dna: activeSlide.dna,
+    }),
+    [activeSlide]
+  );
+
+  const refreshExploreWall = useCallback(
+    (worldStylesOverride?: boolean) => {
+      const useWorld = worldStylesOverride ?? exploreWorldStyles;
+      const batch = generateExploreWallBatch(buildExploreParams(), 9, useWorld, []);
+      setExploreCards(batch);
+    },
+    [buildExploreParams, exploreWorldStyles]
+  );
+
+  const loadMoreExploreCards = useCallback(() => {
+    setExploreCards((prev) => {
+      const existingSigs = prev.map((c) => c.slide.signature);
+      const nextBatch = generateExploreWallBatch(
+        buildExploreParams(),
+        9,
+        exploreWorldStyles,
+        existingSigs
+      );
+      return [...prev, ...nextBatch];
+    });
+  }, [buildExploreParams, exploreWorldStyles]);
+
+  // Keep Explore Wall synced automatically when switching context (mode/archetype) while wall is open
+  useEffect(() => {
+    if (viewMode === 'explore') {
+      const batch = generateExploreWallBatch(buildExploreParams(), 9, exploreWorldStyles, []);
+      setExploreCards(batch);
+    }
+  }, [
+    viewMode,
+    activeSlide.canvasMode,
+    activeSlide.archetype,
+    activeSlide.contextSpec?.comparisonMode,
+    activeSlide.contextSpec?.itemCount,
+    exploreWorldStyles,
+  ]);
+
+  const handleUseExploreCard = useCallback(
+    (card: ExploreWallCard, adoptStyle: boolean) => {
+      pushHistory();
+      const targetDNA = adoptStyle ? structuredClone(card.slide.dna) : structuredClone(activeSlide.dna);
+      const appliedSlide: GeneratedSlide = {
+        ...structuredClone(card.slide),
+        id: activeSlide.id,
+        overrideDNA: activeSlide.overrideDNA,
+        dna: targetDNA,
+        createdAt: Date.now(),
+      };
+      if (adoptStyle) {
+        loadGoogleFont(targetDNA.headingFont);
+        loadGoogleFont(targetDNA.bodyFont);
+      }
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id === activeSlide.id) return appliedSlide;
+          if (adoptStyle && !activeSlide.overrideDNA && !s.overrideDNA) {
+            return { ...s, dna: structuredClone(targetDNA) };
+          }
+          return s;
+        })
+      );
+      if (adoptStyle && !activeSlide.overrideDNA) {
+        setDeckDNA(targetDNA);
+      }
+      setRecentSignatures((prev) => [...prev.slice(-20), appliedSlide.signature]);
+      setSelectedElementId(null);
+      setViewMode('canvas');
+    },
+    [activeSlide.dna, activeSlide.id, activeSlide.overrideDNA, pushHistory]
+  );
+
+  const handleAddExploreCardToDeck = useCallback(
+    (card: ExploreWallCard) => {
+      pushHistory();
+      const addedSlide: GeneratedSlide = {
+        ...structuredClone(card.slide),
+        id: `slide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        overrideDNA: exploreWorldStyles,
+        dna: exploreWorldStyles ? structuredClone(card.slide.dna) : structuredClone(deckDNA),
+        createdAt: Date.now(),
+      };
+      setSlides((prev) => [...prev, addedSlide]);
+      setActiveSlideId(addedSlide.id);
+      setRecentSignatures((prev) => [...prev.slice(-20), addedSlide.signature]);
+    },
+    [deckDNA, exploreWorldStyles, pushHistory]
+  );
+
   const handleExport = useCallback(
     async (scope: 'deck' | 'current') => {
       setExportMenuOpen(false);
@@ -588,7 +703,11 @@ export default function App() {
       }
       if (e.code === 'Space' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        regenerateActiveSlide(undefined, false);
+        if (viewMode === 'explore') {
+          refreshExploreWall();
+        } else {
+          regenerateActiveSlide(undefined, false);
+        }
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
@@ -599,7 +718,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRedo, handleUndo, regenerateActiveSlide]);
+  }, [handleRedo, handleUndo, regenerateActiveSlide, refreshExploreWall, viewMode]);
 
   const activeSlideIndex = slides.findIndex((s) => s.id === activeSlide.id);
 
@@ -748,11 +867,17 @@ export default function App() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => regenerateActiveSlide(undefined, false)}
+                onClick={() => {
+                  if (viewMode === 'explore') {
+                    refreshExploreWall();
+                  } else {
+                    regenerateActiveSlide(undefined, false);
+                  }
+                }}
                 className="h-8 px-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[12.5px] font-medium rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Generate Layout</span>
+                <span>{viewMode === 'explore' ? 'Generate 9 Layouts' : 'Generate Layout'}</span>
               </button>
 
               <button
@@ -787,8 +912,35 @@ export default function App() {
               </button>
             </div>
 
-            {/* Center Quick Locks + Design X-Ray Toggle */}
+            {/* Center View Mode Switcher (Canvas vs Explore Wall) + Quick Locks + Design X-Ray */}
             <div className="flex items-center gap-2">
+              <div className="flex items-center gap-0.5 p-0.5 bg-[#F4F5F7] rounded-md">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('canvas')}
+                  className={`h-7 px-2.5 text-[12px] font-medium rounded flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    viewMode === 'canvas'
+                      ? 'bg-white text-[#111315] shadow-xs'
+                      : 'text-[#525866] hover:text-[#111315]'
+                  }`}
+                >
+                  <Square className="w-3 h-3" />
+                  <span>Canvas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('explore')}
+                  className={`h-7 px-2.5 text-[12px] font-medium rounded flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    viewMode === 'explore'
+                      ? 'bg-[#111315] text-white shadow-xs'
+                      : 'text-[#525866] hover:text-[#111315]'
+                  }`}
+                >
+                  <LayoutGrid className="w-3 h-3" />
+                  <span>Explore Wall</span>
+                </button>
+              </div>
+
               <div className="hidden xl:flex items-center gap-1 p-0.5 bg-[#F4F5F7] rounded-md">
                 {(
                   [
@@ -822,23 +974,44 @@ export default function App() {
                 })}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowXRay((v) => !v)}
-                className={`h-8 px-3 text-[12px] font-medium rounded-md flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${
-                  showXRay
-                    ? 'bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8]'
-                    : 'bg-white border-[#E2E5EA] text-[#374151] hover:border-[#111315] hover:text-[#111315]'
-                }`}
-              >
-                <ScanLine className="w-3.5 h-3.5" />
-                <span>Design X-Ray</span>
-              </button>
+              {viewMode === 'canvas' && (
+                <button
+                  type="button"
+                  onClick={() => setShowXRay((v) => !v)}
+                  className={`h-8 px-3 text-[12px] font-medium rounded-md flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${
+                    showXRay
+                      ? 'bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8]'
+                      : 'bg-white border-[#E2E5EA] text-[#374151] hover:border-[#111315] hover:text-[#111315]'
+                  }`}
+                >
+                  <ScanLine className="w-3.5 h-3.5" />
+                  <span>Design X-Ray</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {/* LIVE 16:9 CANVAS STAGE */}
-          <div className="flex-1 min-h-0 flex flex-col px-6 py-4 gap-2.5 overflow-hidden">
+          {/* LIVE 16:9 CANVAS STAGE OR MULTI-VARIATION EXPLORE WALL */}
+          {viewMode === 'explore' ? (
+            <ExploreWall
+              contextLabel={
+                activeSlide.canvasMode === 'landing'
+                  ? 'Landing Page Hero'
+                  : activeSlide.canvasMode === 'brand'
+                  ? 'Brand Guidelines Sheet'
+                  : ARCHETYPE_META[activeSlide.archetype].label
+              }
+              cards={exploreCards}
+              exploreWorldStyles={exploreWorldStyles}
+              onToggleWorldStyles={(val) => setExploreWorldStyles(val)}
+              onRefreshWall={() => refreshExploreWall()}
+              onLoadMore={loadMoreExploreCards}
+              onUseLayoutOnly={(card) => handleUseExploreCard(card, false)}
+              onApplyWithStyle={(card) => handleUseExploreCard(card, true)}
+              onAddToDeck={handleAddExploreCardToDeck}
+            />
+          ) : (
+            <div className="flex-1 min-h-0 flex flex-col px-6 py-4 gap-2.5 overflow-hidden">
             {/* Quiet unboxed canvas metadata line */}
             <div className="flex items-center justify-between text-[12px] text-[#525866] shrink-0">
               <div className="flex items-center gap-2 min-w-0 truncate">
@@ -920,6 +1093,7 @@ export default function App() {
               </div>
             )}
           </div>
+          )}
 
           {/* BOTTOM MULTI-SLIDE DECK FILMSTRIP */}
           <DeckFilmstrip

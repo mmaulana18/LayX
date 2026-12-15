@@ -528,6 +528,295 @@ export async function exportSlidesToPptx(
         continue;
       }
 
+      if (el.role === 'staircase-kpi') {
+        const steps = el.content.staircaseSteps || [];
+        let cursorY = innerY;
+        if (el.content.eyebrow) {
+          pptxSlide.addText(el.content.eyebrow, {
+            x: toX(innerX),
+            y: toY(cursorY),
+            w: toX(innerW),
+            h: toY(26),
+            fontFace: dna.bodyFont,
+            fontSize: toPt(15),
+            bold: true,
+            color: cleanHex(colors.accent),
+            margin: 0,
+          });
+          cursorY += 36;
+        }
+        const availH = Math.max(120, innerY + innerH - cursorY);
+        const gap = 20;
+        const colW = (innerW - gap * Math.max(0, steps.length - 1)) / Math.max(1, steps.length);
+        steps.forEach((st, idx) => {
+          const isHl = Boolean(st.highlighted || idx === steps.length - 1);
+          const barH = Math.max(88, (availH * Math.max(30, Math.min(100, st.heightPct))) / 100);
+          const bx = innerX + idx * (colW + gap);
+          const by = innerY + innerH - barH;
+          const barBg = isHl ? palette.accent : idx % 2 === 0 ? palette.surface : palette.accentSoft;
+          const barInk = isHl
+            ? palette.textOnAccent
+            : idx % 2 === 0
+            ? palette.textOnSurface
+            : palette.textOnAccentSoft;
+
+          pptxSlide.addShape(
+            dna.cornerRadius > 0 ? pptx.ShapeType.roundRect : pptx.ShapeType.rect,
+            {
+              x: toX(bx),
+              y: toY(by),
+              w: toX(colW),
+              h: toY(barH),
+              rectRadius: computeRectRadiusFraction(dna.cornerRadius, colW, barH),
+              fill: { color: cleanHex(barBg) },
+              line: isHl ? undefined : { color: cleanHex(palette.border), pt: 0.75 },
+            }
+          );
+          pptxSlide.addText(st.value, {
+            x: toX(bx + 18),
+            y: toY(by + 16),
+            w: toX(Math.max(40, colW - 36)),
+            h: toY(54),
+            fontFace: dna.headingFont,
+            fontSize: toPt(44),
+            bold: true,
+            color: cleanHex(barInk),
+            margin: 0,
+          });
+          pptxSlide.addText(`${st.label}${st.sublabel ? `\n${st.sublabel}` : ''}`, {
+            x: toX(bx + 18),
+            y: toY(by + barH - 68),
+            w: toX(Math.max(40, colW - 36)),
+            h: toY(56),
+            fontFace: dna.bodyFont,
+            fontSize: toPt(17),
+            color: cleanHex(barInk),
+            valign: 'bottom',
+            margin: 0,
+          });
+        });
+        continue;
+      }
+
+      if (el.role === 'arc-curve') {
+        const milestones = el.content.arcMilestones || [];
+        const count = Math.max(2, milestones.length);
+        if (el.content.eyebrow) {
+          pptxSlide.addText(el.content.eyebrow, {
+            x: toX(innerX),
+            y: toY(innerY),
+            w: toX(innerW),
+            h: toY(26),
+            fontFace: dna.bodyFont,
+            fontSize: toPt(15),
+            bold: true,
+            color: cleanHex(colors.accent),
+            margin: 0,
+          });
+        }
+        const curveTop = innerY + 46;
+        const curveH = Math.max(120, innerH * 0.42);
+        const startX = innerX + 36;
+        const endX = innerX + innerW - 36;
+        const startY = curveTop + curveH - 18;
+        const endY = curveTop + 18;
+        const ctrlX = innerX + innerW * 0.48;
+        const ctrlY = curveTop + curveH * 0.86;
+        const pointAt = (t: number) => {
+          const omt = 1 - t;
+          return {
+            x: omt * omt * startX + 2 * omt * t * ctrlX + t * t * endX,
+            y: omt * omt * startY + 2 * omt * t * ctrlY + t * t * endY,
+          };
+        };
+        const pts = milestones.map((_, idx) => pointAt(idx / (count - 1)));
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p1 = pts[i];
+          const p2 = pts[i + 1];
+          pptxSlide.addShape(pptx.ShapeType.line, {
+            x: toX(p1.x),
+            y: toY(Math.min(p1.y, p2.y)),
+            w: toX(Math.max(1, p2.x - p1.x)),
+            h: toY(Math.max(1, Math.abs(p2.y - p1.y))),
+            flipV: p2.y < p1.y,
+            line: { color: cleanHex(palette.accent), pt: 2.5 },
+          });
+        }
+        pts.forEach((pt, idx) => {
+          const isLast = idx === pts.length - 1;
+          const d = isLast ? 22 : 16;
+          pptxSlide.addShape(pptx.ShapeType.ellipse, {
+            x: toX(pt.x - d / 2),
+            y: toY(pt.y - d / 2),
+            w: toX(d),
+            h: toY(d),
+            fill: { color: cleanHex(isLast ? palette.accent : palette.background) },
+            line: { color: cleanHex(palette.accent), pt: 2 },
+          });
+        });
+
+        const labelY = curveTop + curveH + 20;
+        const colW = innerW / count;
+        milestones.forEach((ms, idx) => {
+          pptxSlide.addText(
+            [
+              { text: `${ms.index}\n`, options: { bold: true, fontSize: toPt(15), color: cleanHex(palette.accent), fontFace: dna.bodyFont } },
+              { text: `${ms.label}\n`, options: { bold: true, fontSize: toPt(20), color: cleanHex(colors.text), fontFace: dna.headingFont } },
+              { text: ms.detail, options: { fontSize: toPt(16), color: cleanHex(colors.muted), fontFace: dna.bodyFont } },
+            ],
+            {
+              x: toX(innerX + idx * colW),
+              y: toY(labelY),
+              w: toX(colW - 14),
+              h: toY(Math.max(80, innerY + innerH - labelY)),
+              valign: 'top',
+              margin: 0,
+            }
+          );
+        });
+        continue;
+      }
+
+      if (el.role === 'device-mockup') {
+        const variant = el.content.deviceVariant || 'phone';
+        const frameW = variant === 'laptop' ? el.w * 0.74 : Math.min(el.w * 0.44, el.h * 0.46);
+        const frameH = variant === 'laptop' ? Math.min(el.h * 0.56, frameW * 0.62) : frameW * 1.75;
+        const fx = el.x + (el.w - frameW) / 2;
+        const fy = el.y + (el.h - frameH) / 2;
+        pptxSlide.addShape(pptx.ShapeType.roundRect, {
+          x: toX(fx),
+          y: toY(fy),
+          w: toX(frameW),
+          h: toY(frameH),
+          rectRadius: 0.1,
+          fill: { color: cleanHex(palette.surface) },
+          line: { color: cleanHex(palette.textOnSurface), pt: 2 },
+        });
+        pptxSlide.addShape(pptx.ShapeType.roundRect, {
+          x: toX(fx + 18),
+          y: toY(fy + 32),
+          w: toX(Math.max(40, frameW - 36)),
+          h: toY(Math.max(40, frameH * 0.36)),
+          rectRadius: 0.08,
+          fill: { color: cleanHex(palette.accent) },
+        });
+        pptxSlide.addText(el.content.subtitle || 'Editable Device Mockup', {
+          x: toX(innerX),
+          y: toY(innerY + innerH - 36),
+          w: toX(innerW),
+          h: toY(32),
+          fontFace: dna.headingFont,
+          fontSize: toPt(18),
+          bold: true,
+          color: cleanHex(colors.text),
+          margin: 0,
+        });
+        continue;
+      }
+
+      if (el.role === 'icon-feature-card') {
+        pptxSlide.addShape(pptx.ShapeType.roundRect, {
+          x: toX(innerX),
+          y: toY(innerY),
+          w: toX(48),
+          h: toY(48),
+          rectRadius: 0.2,
+          fill: { color: cleanHex(el.fillType === 'accent' ? palette.textOnAccent : palette.accentSoft) },
+        });
+        if (el.content.eyebrow) {
+          pptxSlide.addText(el.content.eyebrow, {
+            x: toX(innerX + 60),
+            y: toY(innerY + 10),
+            w: toX(Math.max(40, innerW - 60)),
+            h: toY(28),
+            fontFace: dna.bodyFont,
+            fontSize: toPt(15),
+            bold: true,
+            align: 'right',
+            color: cleanHex(el.fillType === 'accent' ? colors.text : colors.accent),
+            margin: 0,
+          });
+        }
+        pptxSlide.addText(el.content.title || '', {
+          x: toX(innerX),
+          y: toY(innerY + innerH - (el.content.body ? 124 : 56)),
+          w: toX(innerW),
+          h: toY(52),
+          fontFace: dna.headingFont,
+          fontSize: toPt(26),
+          bold: true,
+          color: cleanHex(colors.text),
+          valign: 'bottom',
+          margin: 0,
+        });
+        if (el.content.body) {
+          pptxSlide.addText(el.content.body, {
+            x: toX(innerX),
+            y: toY(innerY + innerH - 68),
+            w: toX(innerW),
+            h: toY(68),
+            fontFace: dna.bodyFont,
+            fontSize: toPt(18),
+            color: cleanHex(colors.muted),
+            valign: 'bottom',
+            margin: 0,
+          });
+        }
+        continue;
+      }
+
+      if (el.role === 'big-stat-mosaic') {
+        if (el.content.eyebrow) {
+          pptxSlide.addText(el.content.eyebrow, {
+            x: toX(innerX),
+            y: toY(innerY),
+            w: toX(innerW),
+            h: toY(28),
+            fontFace: dna.bodyFont,
+            fontSize: toPt(16),
+            bold: true,
+            color: cleanHex(el.fillType === 'accent' ? colors.text : colors.accent),
+            margin: 0,
+          });
+        }
+        const giantPx = computeAdaptiveFontSize({
+          boxW: el.w,
+          boxH: el.h * 0.56,
+          text: el.content.metricValue || '84%',
+          preferredPx: 140,
+          minPx: 54,
+          maxPx: 168,
+          maxLines: 1,
+          charWidthFactor: 0.62,
+        });
+        pptxSlide.addText(el.content.metricValue || '84%', {
+          x: toX(innerX),
+          y: toY(innerY + innerH * 0.22),
+          w: toX(innerW),
+          h: toY(innerH * 0.55),
+          fontFace: dna.headingFont,
+          fontSize: toPt(giantPx),
+          bold: true,
+          color: cleanHex(colors.text),
+          valign: 'middle',
+          margin: 0,
+        });
+        if (el.content.metricLabel) {
+          pptxSlide.addText(el.content.metricLabel, {
+            x: toX(innerX),
+            y: toY(innerY + innerH - 44),
+            w: toX(innerW),
+            h: toY(42),
+            fontFace: dna.bodyFont,
+            fontSize: toPt(20),
+            color: cleanHex(colors.muted),
+            valign: 'bottom',
+            margin: 0,
+          });
+        }
+        continue;
+      }
+
       if (el.role === 'media-placeholder') {
         // Native editable dashed inner frame + accent motif + label for Canva drag-and-drop replacement
         const framePad = 24;

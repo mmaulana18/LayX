@@ -1,4 +1,89 @@
-import { AestheticStyle, ColorMode, PaletteTokens } from '../types/layout';
+import { AestheticStyle, ColorMode, PaletteTokens, SurfaceStyle } from '../types/layout';
+
+export interface WorldStyleRecipe {
+  id: AestheticStyle;
+  label: string;
+  shortLabel: string;
+  surfaceStyle: SurfaceStyle;
+  cornerRadius: number;
+  headingFont: string;
+  bodyFont: string;
+}
+
+export const WORLD_STYLE_PRESETS: WorldStyleRecipe[] = [
+  {
+    id: 'minimal-editorial',
+    label: 'Minimal Editorial',
+    shortLabel: 'Minimal',
+    surfaceStyle: 'outlined',
+    cornerRadius: 12,
+    headingFont: 'Space Grotesk',
+    bodyFont: 'Inter',
+  },
+  {
+    id: 'modern-tech',
+    label: 'Clean Tech Bento',
+    shortLabel: 'Tech Bento',
+    surfaceStyle: 'elevated',
+    cornerRadius: 16,
+    headingFont: 'Plus Jakarta Sans',
+    bodyFont: 'DM Sans',
+  },
+  {
+    id: 'swiss-brutalist',
+    label: 'Swiss Brutalist',
+    shortLabel: 'Swiss Bold',
+    surfaceStyle: 'outlined',
+    cornerRadius: 0,
+    headingFont: 'Syne',
+    bodyFont: 'IBM Plex Sans',
+  },
+  {
+    id: 'color-block-mosaic',
+    label: 'Color-Block Mosaic',
+    shortLabel: 'Color Block',
+    surfaceStyle: 'flat',
+    cornerRadius: 8,
+    headingFont: 'Outfit',
+    bodyFont: 'Plus Jakarta Sans',
+  },
+  {
+    id: 'editorial-magazine',
+    label: 'Editorial Magazine',
+    shortLabel: 'Magazine',
+    surfaceStyle: 'flat',
+    cornerRadius: 4,
+    headingFont: 'Fraunces',
+    bodyFont: 'Plus Jakarta Sans',
+  },
+  {
+    id: 'corporate-bold',
+    label: 'Corporate Narrative',
+    shortLabel: 'Corporate',
+    surfaceStyle: 'outlined',
+    cornerRadius: 12,
+    headingFont: 'Manrope',
+    bodyFont: 'DM Sans',
+  },
+  {
+    id: 'warm-organic',
+    label: 'Warm Organic',
+    shortLabel: 'Organic',
+    surfaceStyle: 'flat',
+    cornerRadius: 16,
+    headingFont: 'Playfair Display',
+    bodyFont: 'DM Sans',
+  },
+  {
+    id: 'dark-mode',
+    label: 'Dark Studio',
+    shortLabel: 'Dark Mode',
+    surfaceStyle: 'outlined',
+    cornerRadius: 16,
+    headingFont: 'Bricolage Grotesque',
+    bodyFont: 'Plus Jakarta Sans',
+  },
+];
 
 interface Rgb {
   r: number;
@@ -346,6 +431,108 @@ const STYLE_PALETTES: Record<AestheticStyle, RawPaletteSeed[]> = {
       accent: '#F43F5E',
     },
   ],
+  'swiss-brutalist': [
+    {
+      name: 'Acid Lime & Carbon Ink',
+      isDark: false,
+      background: '#F4F6F0',
+      surface: '#FFFFFF',
+      surfaceAlt: '#E6F59C',
+      accent: '#A3E635',
+    },
+    {
+      name: 'Signal Yellow & Pitch Black',
+      isDark: false,
+      background: '#F8F8F5',
+      surface: '#FFFFFF',
+      surfaceAlt: '#ECECE4',
+      accent: '#111111',
+    },
+    {
+      name: 'International Vermilion & Chalk',
+      isDark: false,
+      background: '#F5F4F0',
+      surface: '#FFFFFF',
+      surfaceAlt: '#E8E6DF',
+      accent: '#E11D48',
+    },
+    {
+      name: 'Neo Volt & Deep Obsidian',
+      isDark: true,
+      background: '#0B0D0C',
+      surface: '#141816',
+      surfaceAlt: '#1F2522',
+      accent: '#BEF264',
+    },
+  ],
+  'color-block-mosaic': [
+    {
+      name: 'Forest Emerald & Acid Volt',
+      isDark: true,
+      background: '#092B24',
+      surface: '#113E34',
+      surfaceAlt: '#195447',
+      accent: '#A3E635',
+    },
+    {
+      name: 'Deep Cobalt & Signal Tangerine',
+      isDark: true,
+      background: '#0D1B3E',
+      surface: '#162857',
+      surfaceAlt: '#1F3772',
+      accent: '#FB923C',
+    },
+    {
+      name: 'Botanical Moss & Bright Lime',
+      isDark: false,
+      background: '#F3F7F2',
+      surface: '#E4EFE2',
+      surfaceAlt: '#D2E4D0',
+      accent: '#15803D',
+    },
+    {
+      name: 'Studio Plum & Electric Mint',
+      isDark: true,
+      background: '#1E1130',
+      surface: '#2C1946',
+      surfaceAlt: '#3B235C',
+      accent: '#34D399',
+    },
+  ],
+  'editorial-magazine': [
+    {
+      name: 'Alabaster & Botanical Green',
+      isDark: false,
+      background: '#FFFFFF',
+      surface: '#F4F7F4',
+      surfaceAlt: '#E7EFE8',
+      accent: '#16A34A',
+    },
+    {
+      name: 'Editorial Ivory & Deep Burgundy',
+      isDark: false,
+      background: '#FAF8F5',
+      surface: '#F2EEE7',
+      surfaceAlt: '#E6DFD4',
+      accent: '#881337',
+    },
+    {
+      name: 'Monograph White & Ink Slate',
+      isDark: false,
+      background: '#FCFCFB',
+      surface: '#F3F4F6',
+      surfaceAlt: '#E5E7EB',
+      accent: '#0F172A',
+    },
+    {
+      name: 'Soft Parchment & Maritime Blue',
+      isDark: false,
+      background: '#F9F8F4',
+      surface: '#F0EFE9',
+      surfaceAlt: '#E3E1D8',
+      accent: '#1E3A8A',
+    },
+  ],
 };
 
 function finalizeTokens(seed: RawPaletteSeed): PaletteTokens {
@@ -408,7 +595,7 @@ export function buildCustomBrandPalette(
   const tertiary = validHexes[2];
 
   const primaryHsl = rgbToHsl(hexToRgb(primary));
-  const isDark = aesthetic === 'dark-mode';
+  const isDark = aesthetic === 'dark-mode' || aesthetic === 'color-block-mosaic';
 
   let background: string;
   let surface: string;

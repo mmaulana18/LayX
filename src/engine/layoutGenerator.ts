@@ -7,6 +7,11 @@ import {
 import { generateBentoLayout } from './bentoEngine';
 import { generateEditorialLayout } from './editorialEngine';
 import { buildGuideOverlay, CANVAS_H, CANVAS_W } from './mathUtils';
+import {
+  getAutoPaletteCount,
+  resolvePalette,
+  WORLD_STYLE_PRESETS,
+} from './colorEngine';
 
 export const ARCHETYPE_META: Record<
   SlideArchetype,
@@ -200,3 +205,100 @@ export function generateUniqueSlide(
     createdAt: Date.now(),
   };
 }
+
+export interface ExploreWallCard {
+  slide: GeneratedSlide;
+  styleLabel: string;
+  structureLabel: string;
+}
+
+/**
+ * Generates a curated Pinterest-style batch of distinct layouts at once
+ * strictly within the user's selected Canvas Mode & Archetype.
+ * When `exploreWorldStyles` is true, each card showcases a different World Design Movement
+ * (Swiss Brutalist, Clean Tech Bento, Editorial Magazine, Color-Block Mosaic, Dark Studio, etc.)
+ * and mixes Editorial Generative Grammar with Parametric Bento compositions.
+ */
+export function generateExploreWallBatch(
+  baseParams: GenerationParams,
+  count = 9,
+  exploreWorldStyles = true,
+  existingSignatures: string[] = []
+): ExploreWallCard[] {
+  const results: ExploreWallCard[] = [];
+  const localSignatures = [...existingSignatures];
+  const bentoCounts = [4, 5, 6, 7];
+  const headers: ('top' | 'left' | 'none')[] = ['top', 'left', 'none'];
+  const proportions: GenerationParams['proportionSystem'][] = [
+    'golden',
+    '12-col',
+    'thirds',
+    'split-60-40',
+    'split-70-30',
+  ];
+
+  for (let i = 0; i < count; i++) {
+    // Alternate between Editorial Generative Grammar and Parametric Bento Box for maximum visual range
+    const useBento = i % 3 === 1;
+    let cardDNA = structuredClone(baseParams.dna);
+    let styleLabel =
+      WORLD_STYLE_PRESETS.find((w) => w.id === cardDNA.aesthetic)?.label || 'Current DNA';
+
+    if (exploreWorldStyles) {
+      const recipe = WORLD_STYLE_PRESETS[(i + Math.floor(Math.random() * 2)) % WORLD_STYLE_PRESETS.length];
+      const palCount = getAutoPaletteCount(recipe.id);
+      const palIdx = (i + Math.floor(Math.random() * palCount)) % palCount;
+      cardDNA = {
+        ...cardDNA,
+        aesthetic: recipe.id,
+        surfaceStyle: recipe.surfaceStyle,
+        cornerRadius: recipe.cornerRadius,
+        headingFont: recipe.headingFont,
+        bodyFont: recipe.bodyFont,
+        colorMode: 'auto',
+        paletteIndex: palIdx,
+        palette: resolvePalette('auto', recipe.id, palIdx, cardDNA.customBrandHex),
+      };
+      styleLabel = recipe.label;
+    }
+
+    // Force topology to 'auto' inside Explore Wall so every card explores a distinct composition
+    const exploreContext = {
+      ...baseParams.contextSpec,
+      timelineTopology: 'auto' as const,
+      comparisonTopology: 'auto' as const,
+      infographicTopology: 'auto' as const,
+      agendaTopology: 'auto' as const,
+      coverTopology: 'auto' as const,
+      contentTopology: 'auto' as const,
+      quoteTopology: 'auto' as const,
+      dividerTopology: 'auto' as const,
+      closingTopology: 'auto' as const,
+      landingTopology: 'auto' as const,
+      brandTopology: 'auto' as const,
+    };
+
+    const slide = generateUniqueSlide(
+      {
+        ...baseParams,
+        structure: useBento ? 'bento' : 'editorial',
+        bentoCount: bentoCounts[i % bentoCounts.length],
+        bentoHeader: headers[i % headers.length],
+        proportionSystem: proportions[i % proportions.length],
+        contextSpec: exploreContext,
+        dna: cardDNA,
+      },
+      localSignatures
+    );
+
+    localSignatures.push(slide.signature);
+    results.push({
+      slide,
+      styleLabel,
+      structureLabel: useBento ? `Bento (${slide.bentoCount})` : 'Generative Grid',
+    });
+  }
+
+  return results;
+}
+

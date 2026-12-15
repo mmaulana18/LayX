@@ -27,7 +27,10 @@ export type AestheticStyle =
   | 'modern-tech'
   | 'corporate-bold'
   | 'warm-organic'
-  | 'dark-mode';
+  | 'dark-mode'
+  | 'swiss-brutalist'
+  | 'color-block-mosaic'
+  | 'editorial-magazine';
 
 export type SurfaceStyle = 'flat' | 'outlined' | 'elevated';
 
@@ -55,6 +58,11 @@ export type ElementRole =
   | 'micro-stat'
   | 'chart-bars'
   | 'chart-progress'
+  | 'staircase-kpi'
+  | 'arc-curve'
+  | 'device-mockup'
+  | 'icon-feature-card'
+  | 'big-stat-mosaic'
   | 'funnel-stage'
   | 'gantt-track'
   | 'connector-rail'
@@ -80,7 +88,8 @@ export type TimelineTopology =
   | 'gantt-roadmap'
   | 'stepped'
   | 'serpentine'
-  | 'hero-track';
+  | 'hero-track'
+  | 'arc-growth';
 
 export type ComparisonMode =
   | 'before-after'
@@ -102,7 +111,9 @@ export type InfographicTopology =
   | 'chart-matrix'
   | 'process-funnel'
   | 'dual-charts'
-  | 'scorecard-ribbon';
+  | 'scorecard-ribbon'
+  | 'staircase-growth'
+  | 'mosaic-numbers';
 
 export type AgendaTopology =
   | 'auto'
@@ -118,7 +129,9 @@ export type CoverTopology =
   | 'panoramic-band'
   | 'accent-monograph'
   | 'editorial-poster'
-  | 'gallery-frame';
+  | 'gallery-frame'
+  | 'color-block-mosaic'
+  | 'device-hero';
 
 export type ContentTopology =
   | 'auto'
@@ -126,7 +139,9 @@ export type ContentTopology =
   | 'multi-column'
   | 'media-kpi-narrative'
   | 'thesis-evidence'
-  | 'sidebar-highlights';
+  | 'sidebar-highlights'
+  | 'icon-matrix'
+  | 'device-showcase';
 
 export type QuoteTopology =
   | 'auto'
@@ -156,14 +171,16 @@ export type LandingTopology =
   | 'split-proof'
   | 'mirrored-showcase'
   | 'centered-stack'
-  | 'editorial-cards';
+  | 'editorial-cards'
+  | 'dual-device-grid';
 
 export type BrandTopology =
   | 'auto'
   | 'matrix-2x2'
   | 'architectural-split'
   | 'monograph-3col'
-  | 'specimen-board';
+  | 'specimen-board'
+  | 'poster-specimen';
 
 /**
  * Dynamic Context Form parameters tailored to the user's selected
@@ -276,6 +293,28 @@ export interface ComparisonTableRow {
   values: string[];
 }
 
+export interface StaircaseStepDatum {
+  value: string;
+  label: string;
+  sublabel?: string;
+  heightPct: number; // 28..100
+  highlighted?: boolean;
+}
+
+export interface ArcMilestoneDatum {
+  index: string;
+  label: string;
+  detail: string;
+}
+
+export type GeometricIconKind =
+  | 'rings'
+  | 'bars'
+  | 'compass'
+  | 'layers'
+  | 'grid'
+  | 'spark-diamond';
+
 export interface GeometricShapePrimitive {
   kind: 'rect' | 'circle' | 'line' | 'pill';
   /** Normalized 0..1 coordinates inside element */
@@ -324,6 +363,14 @@ export interface ElementContent {
   /** Structured comparison table data */
   tableHeaders?: string[];
   tableRows?: ComparisonTableRow[];
+  /** Stepped / Staircase KPI data (Prime Slide / Zekerheid style) */
+  staircaseSteps?: StaircaseStepDatum[];
+  /** Curved growth arc milestones (Zekerheid style) */
+  arcMilestones?: ArcMilestoneDatum[];
+  /** Geometric vector icon badge for feature grids (Robinhood style) */
+  iconKind?: GeometricIconKind;
+  /** Device mockup style (AI-Agents / mobile showcase style) */
+  deviceVariant?: 'phone' | 'dual-phone' | 'laptop';
 }
 
 export interface LayoutElement {

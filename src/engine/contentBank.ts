@@ -587,3 +587,94 @@ export function buildIllustrationPrimitives(seed: number): GeometricShapePrimiti
     { kind: 'circle', nx: 0.38, ny: 0.28, nw: 0.24, nh: 0.32, colorRole: 'text', opacity: 0.85 },
   ];
 }
+
+export const STAIRCASE_KPI_SETS = [
+  {
+    eyebrow: 'COMPOUNDING OUTCOMES',
+    title: 'Verified Performance Progression by Stage',
+    steps: [
+      { value: '42%', label: 'Baseline Adoption', sublabel: 'Quarter 1', heightPct: 34 },
+      { value: '69%', label: 'Team Standardization', sublabel: 'Quarter 2', heightPct: 56 },
+      { value: '76%', label: 'Faster Conversions', sublabel: 'Quarter 3', heightPct: 76 },
+      { value: '91%', label: 'Enterprise Retention', sublabel: 'Quarter 4', heightPct: 100, highlighted: true },
+    ],
+  },
+  {
+    eyebrow: 'MARKET POTENTIAL',
+    title: 'Projected Annual Value Across Segments',
+    steps: [
+      { value: '$120M', label: 'Core Mid-Market', sublabel: 'Phase 1', heightPct: 36 },
+      { value: '$230M', label: 'Regional Expansion', sublabel: 'Phase 2', heightPct: 60 },
+      { value: '$340M', label: 'Platform Ecosystem', sublabel: 'Phase 3', heightPct: 80 },
+      { value: '$410M', label: 'Global Enterprise', sublabel: 'Phase 4', heightPct: 100, highlighted: true },
+    ],
+  },
+];
+
+export const ARC_CURVE_SETS = [
+  {
+    eyebrow: 'GROWTH TRAJECTORY',
+    title: 'Continuous Capability & Maturity Curve',
+    milestones: [
+      { index: '01', label: 'Foundation', detail: 'Core audit & shared tokens' },
+      { index: '02', label: 'Alignment', detail: 'Unified multi-team templates' },
+      { index: '03', label: 'Velocity', detail: 'Automated spatial governance' },
+      { index: '04', label: 'Scale', detail: 'Global cross-channel rollout' },
+      { index: '05', label: 'Leadership', detail: 'Category-defining brand craft' },
+    ],
+  },
+];
+
+export const ICON_FEATURE_CARDS: {
+  eyebrow: string;
+  title: string;
+  body: string;
+  iconKind: 'rings' | 'bars' | 'compass' | 'layers' | 'grid' | 'spark-diamond';
+}[] = [
+  {
+    eyebrow: '01 · ACCESS',
+    title: 'Zero-Friction Architecture',
+    body: 'Launch structured visual frameworks instantly without manual box nudging.',
+    iconKind: 'rings',
+  },
+  {
+    eyebrow: '02 · AUTOMATION',
+    title: 'Smart Ratio Enforcement',
+    body: 'Automatic golden-ratio and 8px spatial alignment keeps every slide balanced.',
+    iconKind: 'bars',
+  },
+  {
+    eyebrow: '03 · DIRECTION',
+    title: 'Single Focal Anchor',
+    body: 'Guides viewer eye flow intentionally from headline thesis to proof metrics.',
+    iconKind: 'compass',
+  },
+  {
+    eyebrow: '04 · MODULARITY',
+    title: 'Composable Design Blocks',
+    body: 'Mix timelines, charts, mockups, and brand swatches under unified Visual DNA.',
+    iconKind: 'layers',
+  },
+  {
+    eyebrow: '05 · PRECISION',
+    title: 'Cross-Deck Consistency',
+    body: 'Every new slide inherits approved typography, contrast rules, and margins.',
+    iconKind: 'grid',
+  },
+  {
+    eyebrow: '06 · EXPORT',
+    title: 'Canva-Ready Native Shapes',
+    body: 'Export editable vector blocks, text frames, and charts directly to PPTX.',
+    iconKind: 'spark-diamond',
+  },
+];
+
+export const BIG_STAT_MOSAIC_ITEMS = [
+  { value: '50', label: 'Global Markets Served', eyebrow: 'REACH' },
+  { value: '24/7', label: 'Autonomous Reliability', eyebrow: 'UPTIME' },
+  { value: '84%', label: 'Faster Slide Production', eyebrow: 'VELOCITY' },
+  { value: '62x', label: 'Layout Exploration Speed', eyebrow: 'SCALE' },
+  { value: '3.8h', label: 'Saved Per Presentation', eyebrow: 'EFFICIENCY' },
+  { value: '99.9%', label: 'Contrast Verification', eyebrow: 'ACCESSIBILITY' },
+];
+

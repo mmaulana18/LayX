@@ -40,6 +40,10 @@ import {
   INV_PHI,
   snap8,
 } from './mathUtils';
+import {
+  buildNamedWorldTopology,
+  generateProceduralEditorial,
+} from './grammarEngine';
 
 function pickTopology<T extends string>(
   preferred: T | 'auto',
@@ -144,6 +148,67 @@ export function generateEditorialLayout(
   const ratio = getPrimarySplitRatio(proportionSystem);
   const propLabel = getProportionLabel(proportionSystem);
   const mirror = rng() > 0.52;
+
+  // Determine active explicit topology preference for the current context
+  const activePreferredTopo =
+    canvasMode === 'landing'
+      ? contextSpec.landingTopology
+      : canvasMode === 'brand'
+      ? contextSpec.brandTopology
+      : archetype === 'timeline'
+      ? contextSpec.timelineTopology
+      : archetype === 'comparison'
+      ? contextSpec.comparisonTopology
+      : archetype === 'infographic'
+      ? contextSpec.infographicTopology
+      : archetype === 'agenda'
+      ? contextSpec.agendaTopology
+      : archetype === 'cover'
+      ? contextSpec.coverTopology
+      : archetype === 'content'
+      ? contextSpec.contentTopology
+      : archetype === 'quote'
+      ? contextSpec.quoteTopology
+      : archetype === 'divider'
+      ? contextSpec.dividerTopology
+      : contextSpec.closingTopology;
+
+  // 1. If user explicitly selected one of the new World Showcase Topologies, render it directly
+  if (activePreferredTopo !== 'auto') {
+    const namedWorld = buildNamedWorldTopology(params, seed, activePreferredTopo);
+    if (namedWorld) {
+      return namedWorld;
+    }
+  } else {
+    // 2. In 'auto' (Unlimited Generative Mode), combine:
+    //    - Combinatorial Procedural Grammar (continuous ratios, flips, framing, micro-swaps)
+    //    - New World Showcase Topologies (Staircase KPI, Arc Growth, Color-Block Mosaic, Device Hero, Icon Matrix)
+    //    - Curated Architectural Topologies below
+    const worldPoolByContext: string[] =
+      canvasMode === 'landing'
+        ? ['dual-device-grid']
+        : canvasMode === 'brand'
+        ? ['poster-specimen']
+        : archetype === 'timeline'
+        ? ['arc-growth']
+        : archetype === 'infographic'
+        ? ['staircase-growth', 'mosaic-numbers']
+        : archetype === 'cover'
+        ? ['color-block-mosaic', 'device-hero']
+        : archetype === 'content'
+        ? ['icon-matrix', 'device-showcase']
+        : [];
+
+    const modeRoll = rng();
+    if (modeRoll < 0.44) {
+      return generateProceduralEditorial(params, seed);
+    }
+    if (worldPoolByContext.length > 0 && modeRoll < 0.72) {
+      const pickedWorld = worldPoolByContext[Math.floor(rng() * worldPoolByContext.length)];
+      const built = buildNamedWorldTopology(params, seed, pickedWorld);
+      if (built) return built;
+    }
+  }
 
   // ==================================================================
   // MODE 1: LANDING PAGE HERO / HEADER (4 Distinct Topologies)

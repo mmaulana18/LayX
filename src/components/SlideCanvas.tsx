@@ -542,6 +542,480 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       );
     }
 
+    // 5B. STAIRCASE ASCENDING KPI BARS (Prime Slide / Zekerheid style)
+    if (el.role === 'staircase-kpi') {
+      const steps = el.content.staircaseSteps || [];
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-4"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          <div className="flex-1 flex items-end gap-5 min-h-0 pt-2">
+            {steps.map((st, idx) => {
+              const isHighlight = Boolean(st.highlighted || idx === steps.length - 1);
+              const barBg = isHighlight
+                ? palette.accent
+                : idx % 2 === 0
+                ? palette.surface
+                : palette.accentSoft;
+              const barInk = isHighlight
+                ? palette.textOnAccent
+                : idx % 2 === 0
+                ? palette.textOnSurface
+                : palette.textOnAccentSoft;
+              const numPx = Math.round(Math.min(64, Math.max(32, el.w / Math.max(3, steps.length) * 0.24)));
+              return (
+                <div
+                  key={st.label + idx}
+                  className="flex-1 flex flex-col justify-end h-full min-w-0"
+                >
+                  <div
+                    className="w-full flex flex-col justify-between p-5"
+                    style={{
+                      height: `${Math.max(30, Math.min(100, st.heightPct))}%`,
+                      backgroundColor: barBg,
+                      color: barInk,
+                      border: isHighlight ? 'none' : `1px solid ${palette.border}`,
+                      borderRadius: `${Math.min(16, dna.cornerRadius)}px`,
+                    }}
+                  >
+                    <div
+                      className="tabular-nums"
+                      style={{
+                        fontFamily: `'${dna.headingFont}', sans-serif`,
+                        fontSize: `${numPx}px`,
+                        fontWeight: 700,
+                        lineHeight: 1.0,
+                        letterSpacing: '-0.03em',
+                      }}
+                    >
+                      {st.value}
+                    </div>
+                    <div className="flex flex-col gap-0.5 pt-2">
+                      <div
+                        style={{
+                          fontFamily: `'${dna.headingFont}', sans-serif`,
+                          fontSize: '19px',
+                          fontWeight: 600,
+                          lineHeight: 1.2,
+                        }}
+                      >
+                        {st.label}
+                      </div>
+                      {st.sublabel && (
+                        <div
+                          style={{
+                            fontFamily: `'${dna.bodyFont}', sans-serif`,
+                            fontSize: '15px',
+                            opacity: 0.76,
+                          }}
+                        >
+                          {st.sublabel}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    // 5C. CURVED GROWTH ARC TIMELINE / TRAJECTORY (Zekerheid style)
+    if (el.role === 'arc-curve') {
+      const milestones = el.content.arcMilestones || [];
+      const count = Math.max(2, milestones.length);
+      const svgW = Math.max(400, el.w - padX * 2);
+      const svgH = Math.max(160, Math.round(el.h * 0.44));
+      const startX = 48;
+      const endX = svgW - 48;
+      const startY = svgH - 36;
+      const endY = 38;
+      const ctrlX = svgW * 0.48;
+      const ctrlY = svgH * 0.86;
+      const pointAt = (t: number) => {
+        const omt = 1 - t;
+        const x = omt * omt * startX + 2 * omt * t * ctrlX + t * t * endX;
+        const y = omt * omt * startY + 2 * omt * t * ctrlY + t * t * endY;
+        return { x, y };
+      };
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-3"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          <div className="w-full flex items-center justify-center">
+            <svg width="100%" height={svgH} viewBox={`0 0 ${svgW} ${svgH}`} preserveAspectRatio="none">
+              {/* Soft gradient fill under curve */}
+              <path
+                d={`M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${endX} ${endY} L ${endX} ${svgH - 8} L ${startX} ${svgH - 8} Z`}
+                fill={palette.accentSoft}
+                opacity="0.55"
+              />
+              {/* Sweeping growth arc */}
+              <path
+                d={`M ${startX} ${startY} Q ${ctrlX} ${ctrlY} ${endX} ${endY}`}
+                fill="none"
+                stroke={palette.accent}
+                strokeWidth="6"
+                strokeLinecap="round"
+              />
+              {milestones.map((ms, idx) => {
+                const t = count === 1 ? 0.5 : idx / (count - 1);
+                const pt = pointAt(t);
+                const isLast = idx === count - 1;
+                return (
+                  <g key={ms.index + idx}>
+                    {isLast && (
+                      <circle cx={pt.x} cy={pt.y} r="22" fill={palette.accent} opacity="0.2" />
+                    )}
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={isLast ? '12' : '9'}
+                      fill={isLast ? palette.accent : palette.background}
+                      stroke={palette.accent}
+                      strokeWidth="4"
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+          <div
+            className="grid gap-4"
+            style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
+          >
+            {milestones.map((ms, idx) => (
+              <div
+                key={ms.index + idx}
+                className="flex flex-col gap-1 pt-2"
+                style={{ borderTop: `1px solid ${palette.border}` }}
+              >
+                <span
+                  className="tabular-nums"
+                  style={{
+                    fontFamily: `'IBM Plex Mono', monospace`,
+                    fontSize: '15px',
+                    fontWeight: 700,
+                    color: idx === count - 1 ? colors.accent : colors.muted,
+                  }}
+                >
+                  {ms.index}
+                </span>
+                <div style={{ ...headingStyle, fontSize: '20px', fontWeight: 700 }}>{ms.label}</div>
+                <div style={{ ...bodyStyle, fontSize: '16px' }}>{ms.detail}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // 5D. DEVICE MOCKUP SHOWCASE (Phone / Dual-Phone / Laptop UI Frame — AI-Agents style)
+    if (el.role === 'device-mockup') {
+      const variant = el.content.deviceVariant || 'phone';
+      const svgW = el.w;
+      const svgH = el.h;
+      const phoneW = Math.min(svgW * 0.42, svgH * 0.48);
+      const phoneH = phoneW * 1.82;
+      const laptopW = svgW * 0.78;
+      const laptopH = Math.min(svgH * 0.62, laptopW * 0.62);
+
+      return (
+        <div className="w-full h-full relative overflow-hidden flex flex-col justify-between">
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            viewBox={`0 0 ${svgW} ${svgH}`}
+            preserveAspectRatio="xMidYMid meet"
+          >
+            {variant === 'laptop' ? (
+              <g>
+                <rect
+                  x={(svgW - laptopW) / 2}
+                  y={(svgH - laptopH) / 2 - 14}
+                  width={laptopW}
+                  height={laptopH}
+                  rx="18"
+                  fill={palette.surface}
+                  stroke={palette.textOnSurface}
+                  strokeWidth="4"
+                />
+                <rect
+                  x={(svgW - laptopW) / 2 + 16}
+                  y={(svgH - laptopH) / 2 + 6}
+                  width={laptopW - 32}
+                  height={laptopH - 36}
+                  rx="8"
+                  fill={palette.background}
+                />
+                {/* Screen UI blocks */}
+                <rect
+                  x={(svgW - laptopW) / 2 + 36}
+                  y={(svgH - laptopH) / 2 + 30}
+                  width={(laptopW - 88) * 0.32}
+                  height={laptopH - 84}
+                  rx="8"
+                  fill={palette.surfaceAlt}
+                />
+                <rect
+                  x={(svgW - laptopW) / 2 + 52 + (laptopW - 88) * 0.32}
+                  y={(svgH - laptopH) / 2 + 30}
+                  width={(laptopW - 88) * 0.68}
+                  height={(laptopH - 100) * 0.52}
+                  rx="8"
+                  fill={palette.accent}
+                />
+                <rect
+                  x={(svgW - laptopW) / 2 + 52 + (laptopW - 88) * 0.32}
+                  y={(svgH - laptopH) / 2 + 46 + (laptopH - 100) * 0.52}
+                  width={(laptopW - 88) * 0.32}
+                  height={(laptopH - 100) * 0.48}
+                  rx="8"
+                  fill={palette.accentSoft}
+                />
+                <rect
+                  x={(svgW - laptopW) / 2 + 68 + (laptopW - 88) * 0.64}
+                  y={(svgH - laptopH) / 2 + 46 + (laptopH - 100) * 0.52}
+                  width={(laptopW - 88) * 0.36}
+                  height={(laptopH - 100) * 0.48}
+                  rx="8"
+                  fill={palette.surfaceAlt}
+                />
+                {/* Laptop base */}
+                <rect
+                  x={(svgW - laptopW * 1.12) / 2}
+                  y={(svgH + laptopH) / 2 - 14}
+                  width={laptopW * 1.12}
+                  height="16"
+                  rx="8"
+                  fill={palette.textOnSurface}
+                  opacity="0.85"
+                />
+              </g>
+            ) : variant === 'dual-phone' ? (
+              <g>
+                {/* Back phone */}
+                <g transform={`translate(${svgW * 0.5 - phoneW * 0.92}, ${(svgH - phoneH) / 2 + 18})`}>
+                  <rect
+                    width={phoneW}
+                    height={phoneH}
+                    rx="28"
+                    fill={palette.surface}
+                    stroke={palette.textOnSurface}
+                    strokeWidth="4"
+                  />
+                  <rect x="14" y="34" width={phoneW - 28} height={phoneH * 0.36} rx="12" fill={palette.accent} />
+                  <rect x="14" y={phoneH * 0.36 + 48} width={phoneW - 28} height={phoneH * 0.2} rx="10" fill={palette.surfaceAlt} />
+                  <rect x="14" y={phoneH * 0.56 + 62} width={phoneW - 28} height={phoneH * 0.2} rx="10" fill={palette.accentSoft} />
+                </g>
+                {/* Front phone */}
+                <g transform={`translate(${svgW * 0.5 - phoneW * 0.06}, ${(svgH - phoneH) / 2 - 16})`}>
+                  <rect
+                    width={phoneW}
+                    height={phoneH}
+                    rx="28"
+                    fill={palette.background}
+                    stroke={palette.textOnSurface}
+                    strokeWidth="4"
+                  />
+                  <rect x={phoneW * 0.34} y="14" width={phoneW * 0.32} height="8" rx="4" fill={palette.border} />
+                  <rect x="14" y="38" width={phoneW - 28} height={phoneH * 0.28} rx="12" fill={palette.surfaceAlt} />
+                  <circle cx={phoneW * 0.5} cy={phoneH * 0.56} r={phoneW * 0.22} fill={palette.accent} opacity="0.9" />
+                  <rect x="14" y={phoneH * 0.78} width={phoneW - 28} height={phoneH * 0.12} rx="10" fill={palette.textOnSurface} opacity="0.85" />
+                </g>
+              </g>
+            ) : (
+              <g transform={`translate(${(svgW - phoneW) / 2}, ${(svgH - phoneH) / 2})`}>
+                <rect
+                  width={phoneW}
+                  height={phoneH}
+                  rx="30"
+                  fill={palette.surface}
+                  stroke={palette.textOnSurface}
+                  strokeWidth="4"
+                />
+                <rect x={phoneW * 0.34} y="14" width={phoneW * 0.32} height="8" rx="4" fill={palette.border} />
+                <rect x="16" y="40" width={phoneW - 32} height={phoneH * 0.36} rx="14" fill={palette.accent} />
+                <rect x="16" y={phoneH * 0.36 + 56} width={phoneW - 32} height={phoneH * 0.18} rx="10" fill={palette.surfaceAlt} />
+                <rect x="16" y={phoneH * 0.54 + 72} width={phoneW - 32} height={phoneH * 0.22} rx="10" fill={palette.accentSoft} />
+              </g>
+            )}
+          </svg>
+          <div
+            className="relative z-10 flex items-center justify-between"
+            style={{ padding: `${padY * 0.75}px ${padX * 0.85}px` }}
+          >
+            {el.content.eyebrow && <span style={eyebrowStyle}>{el.content.eyebrow}</span>}
+            <span
+              style={{
+                fontFamily: `'IBM Plex Mono', monospace`,
+                fontSize: '14px',
+                color: colors.muted,
+              }}
+            >
+              {variant.toUpperCase()}
+            </span>
+          </div>
+          <div
+            className="relative z-10 flex items-end justify-between"
+            style={{ padding: `${padY * 0.75}px ${padX * 0.85}px` }}
+          >
+            <div style={{ ...headingStyle, fontSize: '21px', fontWeight: 700 }}>
+              {el.content.subtitle || 'Product Screen Showcase'}
+            </div>
+            <span style={{ ...bodyStyle, fontSize: '15px' }}>Editable Mockup Frame</span>
+          </div>
+        </div>
+      );
+    }
+
+    // 5E. GEOMETRIC ICON FEATURE CARD (Robinhood / Eco-Protection style)
+    if (el.role === 'icon-feature-card') {
+      const iconKind = el.content.iconKind || 'rings';
+      const strokeCol = el.fillType === 'accent' ? colors.text : palette.accent;
+      const iconFill = el.fillType === 'accent' ? 'rgba(255,255,255,0.16)' : palette.accentSoft;
+      const titleSize = computeAdaptiveFontSize({
+        boxW: el.w,
+        boxH: el.h * 0.3,
+        text: el.content.title || 'Feature',
+        preferredPx: typeScale.h3,
+        minPx: 22,
+        maxPx: 34,
+        maxLines: 2,
+      });
+
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between gap-3"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div
+              className="flex items-center justify-center shrink-0"
+              style={{
+                width: '56px',
+                height: '56px',
+                backgroundColor: iconFill,
+                borderRadius: `${Math.min(14, Math.max(4, dna.cornerRadius * 0.75))}px`,
+              }}
+            >
+              <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+                {iconKind === 'rings' && (
+                  <>
+                    <circle cx="16" cy="16" r="11" stroke={strokeCol} strokeWidth="2.4" />
+                    <circle cx="16" cy="16" r="5" stroke={strokeCol} strokeWidth="2.4" />
+                  </>
+                )}
+                {iconKind === 'bars' && (
+                  <>
+                    <rect x="5" y="18" width="5" height="9" rx="1.5" fill={strokeCol} />
+                    <rect x="13.5" y="12" width="5" height="15" rx="1.5" fill={strokeCol} />
+                    <rect x="22" y="6" width="5" height="21" rx="1.5" fill={strokeCol} />
+                  </>
+                )}
+                {iconKind === 'compass' && (
+                  <>
+                    <circle cx="16" cy="16" r="11" stroke={strokeCol} strokeWidth="2.4" />
+                    <polygon points="16,8 20,16 16,24 12,16" fill={strokeCol} />
+                  </>
+                )}
+                {iconKind === 'layers' && (
+                  <>
+                    <rect x="6" y="7" width="20" height="5" rx="2" fill={strokeCol} />
+                    <rect x="6" y="14" width="16" height="5" rx="2" fill={strokeCol} opacity="0.7" />
+                    <rect x="6" y="21" width="12" height="5" rx="2" fill={strokeCol} opacity="0.45" />
+                  </>
+                )}
+                {iconKind === 'grid' && (
+                  <>
+                    <rect x="6" y="6" width="8" height="8" rx="2" stroke={strokeCol} strokeWidth="2.4" />
+                    <rect x="18" y="6" width="8" height="8" rx="2" fill={strokeCol} />
+                    <rect x="6" y="18" width="8" height="8" rx="2" fill={strokeCol} />
+                    <rect x="18" y="18" width="8" height="8" rx="2" stroke={strokeCol} strokeWidth="2.4" />
+                  </>
+                )}
+                {iconKind === 'spark-diamond' && (
+                  <polygon
+                    points="16,4 28,16 16,28 4,16"
+                    stroke={strokeCol}
+                    strokeWidth="2.4"
+                    fill="none"
+                  />
+                )}
+              </svg>
+            </div>
+            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div
+              style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
+              {el.content.title}
+            </div>
+            {el.content.body && (
+              <div
+                style={{ ...bodyStyle, fontSize: `${el.h < 280 ? 17 : 20}px` }}
+                {...editableProps(el.id, 'body', el.content.body)}
+              >
+                {el.content.body}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // 5F. BIG STAT / MONUMENTAL TYPOGRAPHY MOSAIC (Mavence / Carbon style)
+    if (el.role === 'big-stat-mosaic') {
+      const valText = el.content.metricValue || '84%';
+      const giantPx = computeAdaptiveFontSize({
+        boxW: el.w,
+        boxH: el.h * 0.6,
+        text: valText,
+        preferredPx: 148,
+        minPx: 54,
+        maxPx: 176,
+        maxLines: 1,
+        charWidthFactor: 0.62,
+      });
+      return (
+        <div
+          className="w-full h-full flex flex-col justify-between"
+          style={{ padding: `${padY}px ${padX}px` }}
+        >
+          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          <div
+            className="tabular-nums"
+            style={{
+              ...headingStyle,
+              fontSize: `${giantPx}px`,
+              fontWeight: 800,
+              lineHeight: 0.92,
+              letterSpacing: '-0.04em',
+            }}
+            {...editableProps(el.id, 'metricValue', el.content.metricValue)}
+          >
+            {valText}
+          </div>
+          {el.content.metricLabel && (
+            <div
+              style={{ ...bodyStyle, fontSize: '21px', fontWeight: 500 }}
+              {...editableProps(el.id, 'metricLabel', el.content.metricLabel)}
+            >
+              {el.content.metricLabel}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     // 6. MEDIA PLACEHOLDER (Architectural / Browser / Device Frame)
     if (el.role === 'media-placeholder') {
       const isBrowser = el.content.mediaStyle === 'browser-ui';
