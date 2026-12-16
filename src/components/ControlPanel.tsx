@@ -57,6 +57,7 @@ interface ControlPanelProps {
   locks: LayoutLocks;
   canOverrideDNA: boolean;
   overrideDNA: boolean;
+  onChangeCanvasMode: (m: CanvasMode) => void;
   onChangeArchetype: (a: SlideArchetype) => void;
   onChangeStructure: (s: LayoutStructure) => void;
   onChangeProportion: (p: ProportionSystem) => void;
@@ -153,6 +154,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   locks,
   canOverrideDNA,
   overrideDNA,
+  onChangeCanvasMode,
   onChangeArchetype,
   onChangeStructure,
   onChangeProportion,
@@ -217,13 +219,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     if (canvasMode === 'landing') {
       return (
         <div className="space-y-1.5">
-          <label className="block text-[12px] font-medium text-[#525866]">Hero Pattern</label>
+          <label className="block text-[12px] font-medium text-fg-muted">Hero Pattern</label>
           <select
             value={contextSpec.landingTopology}
             onChange={(e) =>
               onChangeContextSpec({ landingTopology: e.target.value as LandingTopology })
             }
-            className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
           >
             <option value="auto">Auto Generate (Unlimited Variations)</option>
             <option value="split-proof">Split Hero + Proof Strip</option>
@@ -239,13 +241,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     if (canvasMode === 'brand') {
       return (
         <div className="space-y-1.5">
-          <label className="block text-[12px] font-medium text-[#525866]">Sheet Pattern</label>
+          <label className="block text-[12px] font-medium text-fg-muted">Sheet Pattern</label>
           <select
             value={contextSpec.brandTopology}
             onChange={(e) =>
               onChangeContextSpec({ brandTopology: e.target.value as BrandTopology })
             }
-            className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+            className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
           >
             <option value="auto">Auto Generate (Unlimited Variations)</option>
             <option value="poster-specimen">Typographic Specimen Poster</option>
@@ -262,13 +264,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       case 'timeline':
         return (
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[#525866]">Timeline Pattern</label>
+            <label className="block text-[12px] font-medium text-fg-muted">Timeline Pattern</label>
             <select
               value={contextSpec.timelineTopology}
               onChange={(e) =>
                 onChangeContextSpec({ timelineTopology: e.target.value as TimelineTopology })
               }
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               <option value="auto">Auto Generate (Unlimited Timelines)</option>
               <option value="horizontal-rail">Horizontal Connector Rail</option>
@@ -286,13 +288,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       case 'comparison':
         return (
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[#525866]">Comparison Pattern</label>
+            <label className="block text-[12px] font-medium text-fg-muted">Comparison Pattern</label>
             <select
               value={contextSpec.comparisonTopology}
               onChange={(e) =>
                 onChangeContextSpec({ comparisonTopology: e.target.value as ComparisonTopology })
               }
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="split-columns">Balanced Split Columns</option>
@@ -307,13 +309,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       case 'infographic':
         return (
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[#525866]">Data Layout Pattern</label>
+            <label className="block text-[12px] font-medium text-fg-muted">Data Layout Pattern</label>
             <select
               value={contextSpec.infographicTopology}
               onChange={(e) =>
                 onChangeContextSpec({ infographicTopology: e.target.value as InfographicTopology })
               }
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               <option value="auto">Auto Generate (Unlimited Data Layouts)</option>
               <option value="staircase-growth">Staircase Ascending KPIs</option>
@@ -330,13 +332,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       case 'agenda':
         return (
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[#525866]">Agenda Pattern</label>
+            <label className="block text-[12px] font-medium text-fg-muted">Agenda Pattern</label>
             <select
               value={contextSpec.agendaTopology}
               onChange={(e) =>
                 onChangeContextSpec({ agendaTopology: e.target.value as AgendaTopology })
               }
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="pillar-grid">Accent Pillar + Chapter Grid</option>
@@ -351,13 +353,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       case 'cover':
         return (
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[#525866]">Cover Pattern</label>
+            <label className="block text-[12px] font-medium text-fg-muted">Cover Pattern</label>
             <select
               value={contextSpec.coverTopology}
               onChange={(e) =>
                 onChangeContextSpec({ coverTopology: e.target.value as CoverTopology })
               }
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               <option value="auto">Auto Generate (Unlimited Covers)</option>
               <option value="color-block-mosaic">Bold Color-Block Mosaic</option>
@@ -374,13 +376,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       case 'content':
         return (
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[#525866]">Content Pattern</label>
+            <label className="block text-[12px] font-medium text-fg-muted">Content Pattern</label>
             <select
               value={contextSpec.contentTopology}
               onChange={(e) =>
                 onChangeContextSpec({ contentTopology: e.target.value as ContentTopology })
               }
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="icon-matrix">Geometric Icon Matrix (2×3)</option>
@@ -397,13 +399,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       case 'divider':
         return (
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[#525866]">Divider Pattern</label>
+            <label className="block text-[12px] font-medium text-fg-muted">Divider Pattern</label>
             <select
               value={contextSpec.dividerTopology}
               onChange={(e) =>
                 onChangeContextSpec({ dividerTopology: e.target.value as DividerTopology })
               }
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="contrast-block">Contrast Chapter Block</option>
@@ -418,13 +420,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       case 'quote':
         return (
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[#525866]">Quote Pattern</label>
+            <label className="block text-[12px] font-medium text-fg-muted">Quote Pattern</label>
             <select
               value={contextSpec.quoteTopology}
               onChange={(e) =>
                 onChangeContextSpec({ quoteTopology: e.target.value as QuoteTopology })
               }
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="monolith">Monolith Statement Frame</option>
@@ -439,13 +441,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       case 'closing':
         return (
           <div className="space-y-1.5">
-            <label className="block text-[12px] font-medium text-[#525866]">Closing Pattern</label>
+            <label className="block text-[12px] font-medium text-fg-muted">Closing Pattern</label>
             <select
               value={contextSpec.closingTopology}
               onChange={(e) =>
                 onChangeContextSpec({ closingTopology: e.target.value as ClosingTopology })
               }
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               <option value="auto">Auto Generate (Unlimited Variations)</option>
               <option value="cta-takeaways">CTA Split + Takeaways</option>
@@ -459,16 +461,48 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   };
 
   return (
-    <aside className="w-[316px] shrink-0 bg-white border-r border-[#E4E6EB] h-full overflow-y-auto">
-      <div className="divide-y divide-[#ECEEF2]">
+    <aside className="w-[316px] shrink-0 bg-bg border-r border-border h-full overflow-y-auto">
+      <div className="divide-y divide-border">
+        {/* SECTION 0: CANVAS FORMAT */}
+        <section className="p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-studio-display text-[13px] font-semibold text-fg">
+              Canvas Format
+            </h2>
+            <span className="font-studio-mono text-[11px] text-fg-subtle">16:9</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1 p-1 bg-subtle rounded-lg border border-border">
+            {(
+              [
+                { id: 'presentation', label: 'Slide' },
+                { id: 'landing', label: 'Hero' },
+                { id: 'brand', label: 'Brand' },
+              ] as { id: CanvasMode; label: string }[]
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => onChangeCanvasMode(m.id)}
+                className={`py-1.5 px-2 text-[11.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                  canvasMode === m.id
+                    ? 'bg-surface text-fg shadow-xs'
+                    : 'text-fg-muted hover:text-fg'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
         {/* SECTION 1: SLIDE ARCHETYPE (Presentation Mode) */}
         {canvasMode === 'presentation' && (
           <section className="p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+              <h2 className="font-studio-display text-[13px] font-semibold text-fg">
                 Slide Archetype
               </h2>
-              <span className="text-[11px] text-[#6B7280]">{ARCHETYPE_META[archetype].shortLabel}</span>
+              <span className="text-[11px] text-fg-subtle">{ARCHETYPE_META[archetype].shortLabel}</span>
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {ARCHETYPES.map((arch) => {
@@ -480,8 +514,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     onClick={() => onChangeArchetype(arch)}
                     className={`px-2 py-2 text-[12px] font-medium rounded-md text-left transition-colors whitespace-nowrap truncate ${
                       active
-                        ? 'bg-[#111315] text-white'
-                        : 'bg-[#F4F5F7] text-[#374151] hover:bg-[#E9ECF0] hover:text-[#111315]'
+                        ? 'bg-inverse text-inverse-fg'
+                        : 'bg-subtle text-fg-muted hover:bg-muted hover:text-fg'
                     }`}
                   >
                     {ARCHETYPE_META[arch].shortLabel}
@@ -495,14 +529,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         {/* SECTION 1B: DYNAMIC CONTEXT & CONTENT FORM */}
         <section className="p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+            <h2 className="font-studio-display text-[13px] font-semibold text-fg">
               Context & Content Form
             </h2>
-            <span className="text-[11px] text-[#6B7280]">Strict Context</span>
+            <span className="text-[11px] text-fg-subtle">Strict Context</span>
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="custom-title-input" className="block text-[12px] font-medium text-[#525866]">
+            <label htmlFor="custom-title-input" className="block text-[12px] font-medium text-fg-muted">
               Slide Headline / Topic
             </label>
             <input
@@ -517,13 +551,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   ? 'e.g. Plan A vs. Enterprise Architecture'
                   : 'Optional custom title...'
               }
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg placeholder:text-fg-subtle focus:outline-none focus:border-select"
             />
           </div>
 
           {(canvasMode === 'brand' || (canvasMode === 'presentation' && archetype === 'cover')) && (
             <div className="space-y-1.5">
-              <label htmlFor="brand-name-input" className="block text-[12px] font-medium text-[#525866]">
+              <label htmlFor="brand-name-input" className="block text-[12px] font-medium text-fg-muted">
                 Brand Wordmark
               </label>
               <input
@@ -532,14 +566,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 value={contextSpec.brandName}
                 onChange={(e) => onChangeContextSpec({ brandName: e.target.value })}
                 placeholder="MODULA"
-                className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+                className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
               />
             </div>
           )}
 
           {canvasMode === 'presentation' && archetype === 'divider' && (
             <div className="space-y-1.5">
-              <label htmlFor="chapter-num-input" className="block text-[12px] font-medium text-[#525866]">
+              <label htmlFor="chapter-num-input" className="block text-[12px] font-medium text-fg-muted">
                 Chapter Number
               </label>
               <input
@@ -549,20 +583,20 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 value={contextSpec.chapterNumber}
                 onChange={(e) => onChangeContextSpec({ chapterNumber: e.target.value })}
                 placeholder="02"
-                className="w-full h-9 px-2.5 font-studio-mono text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+                className="w-full h-9 px-2.5 font-studio-mono text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
               />
             </div>
           )}
 
           {canvasMode === 'presentation' && archetype === 'comparison' && (
             <div className="space-y-1.5">
-              <label className="block text-[12px] font-medium text-[#525866]">Comparison Type</label>
+              <label className="block text-[12px] font-medium text-fg-muted">Comparison Type</label>
               <select
                 value={contextSpec.comparisonMode}
                 onChange={(e) =>
                   onChangeContextSpec({ comparisonMode: e.target.value as ComparisonMode })
                 }
-                className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+                className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
               >
                 <option value="before-after">Before vs. After</option>
                 <option value="option-ab">Option A vs. Option B</option>
@@ -575,8 +609,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           {countMeta.show && structure === 'editorial' && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-medium text-[#525866]">{countMeta.label}</span>
-                <span className="font-studio-mono text-[12px] font-semibold text-[#111315]">
+                <span className="text-[12px] font-medium text-fg-muted">{countMeta.label}</span>
+                <span className="font-studio-mono text-[12px] font-semibold text-fg">
                   {clampedItemCount}
                 </span>
               </div>
@@ -591,8 +625,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     onClick={() => onChangeContextSpec({ itemCount: n })}
                     className={`flex-1 h-7 font-studio-mono text-[12px] font-medium rounded transition-colors ${
                       clampedItemCount === n
-                        ? 'bg-[#111315] text-white'
-                        : 'bg-[#F4F5F7] text-[#374151] hover:bg-[#E9ECF0]'
+                        ? 'bg-inverse text-inverse-fg'
+                        : 'bg-subtle text-fg-muted hover:bg-muted'
                     }`}
                   >
                     {n}
@@ -608,22 +642,22 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         {/* SECTION 2: LAYOUT STRUCTURE (Editorial vs Bento Box) */}
         <section className="p-4 space-y-3.5">
           <div className="flex items-center justify-between">
-            <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+            <h2 className="font-studio-display text-[13px] font-semibold text-fg">
               Layout Structure
             </h2>
-            <span className="font-studio-mono text-[11px] text-[#6B7280]">
+            <span className="font-studio-mono text-[11px] text-fg-subtle">
               {structure === 'bento' ? `N = ${bentoCount} boxes` : '16:9 Grid'}
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4F5F7] rounded-lg">
+          <div className="grid grid-cols-2 gap-1 p-1 bg-subtle rounded-lg">
             <button
               type="button"
               onClick={() => onChangeStructure('editorial')}
               className={`py-1.5 px-2.5 text-[12px] font-medium rounded-md transition-colors whitespace-nowrap ${
                 structure === 'editorial'
-                  ? 'bg-white text-[#111315] shadow-xs'
-                  : 'text-[#525866] hover:text-[#111315]'
+                  ? 'bg-surface text-fg shadow-xs'
+                  : 'text-fg-muted hover:text-fg'
               }`}
             >
               Editorial Grid
@@ -633,8 +667,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               onClick={() => onChangeStructure('bento')}
               className={`py-1.5 px-2.5 text-[12px] font-medium rounded-md transition-colors whitespace-nowrap ${
                 structure === 'bento'
-                  ? 'bg-white text-[#111315] shadow-xs'
-                  : 'text-[#525866] hover:text-[#111315]'
+                  ? 'bg-surface text-fg shadow-xs'
+                  : 'text-fg-muted hover:text-fg'
               }`}
             >
               Bento Box Mode
@@ -645,7 +679,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             <div className="space-y-1.5">
               <label
                 htmlFor="proportion-select"
-                className="block text-[12px] font-medium text-[#525866]"
+                className="block text-[12px] font-medium text-fg-muted"
               >
                 Proportion System
               </label>
@@ -653,7 +687,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 id="proportion-select"
                 value={proportionSystem}
                 onChange={(e) => onChangeProportion(e.target.value as ProportionSystem)}
-                className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+                className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
               >
                 {PROPORTIONS.map((p) => (
                   <option key={p.value} value={p.value}>
@@ -666,25 +700,25 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             <div className="space-y-3">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label htmlFor="bento-count-range" className="text-[12px] font-medium text-[#525866]">
+                  <label htmlFor="bento-count-range" className="text-[12px] font-medium text-fg-muted">
                     Box Count (N)
                   </label>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => onChangeBentoCount(Math.max(2, bentoCount - 1))}
-                      className="w-6 h-6 flex items-center justify-center rounded border border-[#E2E5EA] text-[#111315] hover:bg-[#F4F5F7] text-xs font-medium"
+                      className="w-6 h-6 flex items-center justify-center rounded border border-border text-fg hover:bg-subtle text-xs font-medium"
                       aria-label="Decrease box count"
                     >
                       -
                     </button>
-                    <span className="w-7 text-center font-studio-mono text-[12.5px] font-semibold text-[#111315]">
+                    <span className="w-7 text-center font-studio-mono text-[12.5px] font-semibold text-fg">
                       {bentoCount}
                     </span>
                     <button
                       type="button"
                       onClick={() => onChangeBentoCount(Math.min(12, bentoCount + 1))}
-                      className="w-6 h-6 flex items-center justify-center rounded border border-[#E2E5EA] text-[#111315] hover:bg-[#F4F5F7] text-xs font-medium"
+                      className="w-6 h-6 flex items-center justify-center rounded border border-border text-fg hover:bg-subtle text-xs font-medium"
                       aria-label="Increase box count"
                     >
                       +
@@ -699,9 +733,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   step={1}
                   value={bentoCount}
                   onChange={(e) => onChangeBentoCount(Number(e.target.value))}
-                  className="w-full accent-[#111315] cursor-pointer"
+                  className="w-full accent-select cursor-pointer"
                 />
-                <div className="flex justify-between font-studio-mono text-[10.5px] text-[#8A909E]">
+                <div className="flex justify-between font-studio-mono text-[10.5px] text-fg-subtle">
                   <span>2</span>
                   <span>6</span>
                   <span>12</span>
@@ -709,8 +743,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <span className="block text-[12px] font-medium text-[#525866]">Header Reservation</span>
-                <div className="grid grid-cols-3 gap-1 p-1 bg-[#F4F5F7] rounded-lg">
+                <span className="block text-[12px] font-medium text-fg-muted">Header Reservation</span>
+                <div className="grid grid-cols-3 gap-1 p-1 bg-subtle rounded-lg">
                   {(['top', 'left', 'none'] as BentoHeaderPlacement[]).map((pos) => (
                     <button
                       key={pos}
@@ -718,8 +752,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       onClick={() => onChangeBentoHeader(pos)}
                       className={`py-1 px-2 text-[11.5px] font-medium rounded-md capitalize transition-colors ${
                         bentoHeader === pos
-                          ? 'bg-white text-[#111315] shadow-xs'
-                          : 'text-[#525866] hover:text-[#111315]'
+                          ? 'bg-surface text-fg shadow-xs'
+                          : 'text-fg-muted hover:text-fg'
                       }`}
                     >
                       {pos}
@@ -733,7 +767,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
         {/* SECTION 3: FOCAL POINT PREFERENCE */}
         <section className="p-4 space-y-2.5">
-          <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+          <h2 className="font-studio-display text-[13px] font-semibold text-fg">
             Focal Point Preference
           </h2>
           <div className="grid grid-cols-2 gap-1.5">
@@ -746,8 +780,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   onClick={() => onChangeFocal(fp.value)}
                   className={`px-2.5 py-2 text-[12px] font-medium rounded-md text-left transition-colors whitespace-nowrap truncate ${
                     active
-                      ? 'bg-[#111315] text-white'
-                      : 'bg-[#F4F5F7] text-[#374151] hover:bg-[#E9ECF0] hover:text-[#111315]'
+                      ? 'bg-inverse text-inverse-fg'
+                      : 'bg-subtle text-fg-muted hover:bg-muted hover:text-fg'
                   }`}
                 >
                   {fp.label}
@@ -760,7 +794,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         {/* SECTION 4: STYLE & VISUAL DNA */}
         <section className="p-4 space-y-3.5">
           <div className="flex items-center justify-between">
-            <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+            <h2 className="font-studio-display text-[13px] font-semibold text-fg">
               Visual DNA & Geometry
             </h2>
             <button
@@ -769,8 +803,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               title={locks.dna ? 'Unlock Visual DNA' : 'Lock Visual DNA during regeneration'}
               className={`flex items-center gap-1 text-[11.5px] font-medium px-2 py-1 rounded transition-colors ${
                 locks.dna
-                  ? 'bg-[#111315] text-white'
-                  : 'text-[#6B7280] hover:text-[#111315] hover:bg-[#F4F5F7]'
+                  ? 'bg-inverse text-inverse-fg'
+                  : 'text-fg-subtle hover:text-fg hover:bg-subtle'
               }`}
             >
               {locks.dna ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
@@ -779,28 +813,28 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           </div>
 
           {canOverrideDNA && (
-            <label className="flex items-center justify-between py-1.5 px-2.5 bg-[#F8F9FA] border border-[#E4E6EB] rounded-md cursor-pointer">
-              <span className="text-[12px] font-medium text-[#374151]">
+            <label className="flex items-center justify-between py-1.5 px-2.5 bg-subtle border border-border rounded-md cursor-pointer">
+              <span className="text-[12px] font-medium text-fg-muted">
                 Override Deck Style on Slide
               </span>
               <input
                 type="checkbox"
                 checked={overrideDNA}
                 onChange={(e) => onToggleOverrideDNA(e.target.checked)}
-                className="accent-[#111315] w-4 h-4 cursor-pointer"
+                className="accent-select w-4 h-4 cursor-pointer"
               />
             </label>
           )}
 
           <div className="space-y-1.5">
-            <label htmlFor="aesthetic-select" className="block text-[12px] font-medium text-[#525866]">
+            <label htmlFor="aesthetic-select" className="block text-[12px] font-medium text-fg-muted">
               Aesthetic Preset
             </label>
             <select
               id="aesthetic-select"
               value={dna.aesthetic}
               onChange={(e) => onChangeDNA({ aesthetic: e.target.value as AestheticStyle })}
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               {AESTHETICS.map((a) => (
                 <option key={a.value} value={a.value}>
@@ -811,8 +845,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <span className="block text-[12px] font-medium text-[#525866]">Surface Style</span>
-            <div className="grid grid-cols-3 gap-1 p-1 bg-[#F4F5F7] rounded-lg">
+            <span className="block text-[12px] font-medium text-fg-muted">Surface Style</span>
+            <div className="grid grid-cols-3 gap-1 p-1 bg-subtle rounded-lg">
               {SURFACES.map((sf) => (
                 <button
                   key={sf.value}
@@ -820,8 +854,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   onClick={() => onChangeDNA({ surfaceStyle: sf.value })}
                   className={`py-1 px-2 text-[11.5px] font-medium rounded-md transition-colors ${
                     dna.surfaceStyle === sf.value
-                      ? 'bg-white text-[#111315] shadow-xs'
-                      : 'text-[#525866] hover:text-[#111315]'
+                      ? 'bg-surface text-fg shadow-xs'
+                      : 'text-fg-muted hover:text-fg'
                   }`}
                 >
                   {sf.label}
@@ -832,9 +866,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
           <div className="grid grid-cols-3 gap-2.5">
             <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-[#525866]">
+              <div className="flex justify-between text-[11px] text-fg-muted">
                 <span>Radius</span>
-                <span className="font-studio-mono text-[#111315]">{dna.cornerRadius}px</span>
+                <span className="font-studio-mono text-fg">{dna.cornerRadius}px</span>
               </div>
               <input
                 type="range"
@@ -843,14 +877,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 step={4}
                 value={dna.cornerRadius}
                 onChange={(e) => onChangeDNA({ cornerRadius: Number(e.target.value) })}
-                className="w-full accent-[#111315] cursor-pointer"
+                className="w-full accent-select cursor-pointer"
               />
             </div>
 
             <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-[#525866]">
+              <div className="flex justify-between text-[11px] text-fg-muted">
                 <span>Margin</span>
-                <span className="font-studio-mono text-[#111315]">{dna.margin}px</span>
+                <span className="font-studio-mono text-fg">{dna.margin}px</span>
               </div>
               <input
                 type="range"
@@ -859,14 +893,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 step={8}
                 value={dna.margin}
                 onChange={(e) => onChangeDNA({ margin: Number(e.target.value) })}
-                className="w-full accent-[#111315] cursor-pointer"
+                className="w-full accent-select cursor-pointer"
               />
             </div>
 
             <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-[#525866]">
+              <div className="flex justify-between text-[11px] text-fg-muted">
                 <span>Gutter</span>
-                <span className="font-studio-mono text-[#111315]">{dna.gutter}px</span>
+                <span className="font-studio-mono text-fg">{dna.gutter}px</span>
               </div>
               <input
                 type="range"
@@ -875,7 +909,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 step={8}
                 value={dna.gutter}
                 onChange={(e) => onChangeDNA({ gutter: Number(e.target.value) })}
-                className="w-full accent-[#111315] cursor-pointer"
+                className="w-full accent-select cursor-pointer"
               />
             </div>
           </div>
@@ -884,7 +918,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         {/* SECTION 5: COLOR SYSTEM (60-30-10 RULE) */}
         <section className="p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+            <h2 className="font-studio-display text-[13px] font-semibold text-fg">
               Color System (60-30-10)
             </h2>
             <button
@@ -893,8 +927,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               title={locks.colors ? 'Unlock Colors' : 'Lock Colors during regeneration'}
               className={`flex items-center gap-1 text-[11.5px] font-medium px-2 py-1 rounded transition-colors ${
                 locks.colors
-                  ? 'bg-[#111315] text-white'
-                  : 'text-[#6B7280] hover:text-[#111315] hover:bg-[#F4F5F7]'
+                  ? 'bg-inverse text-inverse-fg'
+                  : 'text-fg-subtle hover:text-fg hover:bg-subtle'
               }`}
             >
               {locks.colors ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
@@ -902,7 +936,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 p-1 bg-[#F4F5F7] rounded-lg">
+          <div className="grid grid-cols-2 gap-1 p-1 bg-subtle rounded-lg">
             {(['auto', 'custom'] as ColorMode[]).map((cm) => (
               <button
                 key={cm}
@@ -910,8 +944,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 onClick={() => onChangeDNA({ colorMode: cm })}
                 className={`py-1.5 px-2 text-[12px] font-medium rounded-md transition-colors whitespace-nowrap ${
                   dna.colorMode === cm
-                    ? 'bg-white text-[#111315] shadow-xs'
-                    : 'text-[#525866] hover:text-[#111315]'
+                    ? 'bg-surface text-fg shadow-xs'
+                    : 'text-fg-muted hover:text-fg'
                 }`}
               >
                 {cm === 'auto' ? 'Auto by Style' : 'Custom Brand Hex'}
@@ -920,7 +954,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex h-7 w-full rounded-md overflow-hidden border border-[#E2E5EA]">
+            <div className="flex h-7 w-full rounded-md overflow-hidden border border-border">
               <div
                 style={{ width: '60%', backgroundColor: dna.palette.background }}
                 title={`60% Background: ${dna.palette.background}`}
@@ -934,12 +968,12 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 title={`10% Accent: ${dna.palette.accent}`}
               />
             </div>
-            <div className="flex items-center justify-between text-[11px] text-[#6B7280] font-studio-mono">
+            <div className="flex items-center justify-between text-[11px] text-fg-subtle font-studio-mono">
               <span>{dna.palette.background}</span>
               <span>{dna.palette.surface}</span>
               <span>{dna.palette.accent}</span>
             </div>
-            <div className="text-[11px] text-[#6B7280]">
+            <div className="text-[11px] text-fg-subtle">
               WCAG Contrast · Canvas {bgContrast}:1 · Accent {accentContrast}:1
             </div>
           </div>
@@ -948,7 +982,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             <button
               type="button"
               onClick={onShuffleColors}
-              className="w-full h-9 flex items-center justify-center gap-2 text-[12.5px] font-medium bg-[#F4F5F7] hover:bg-[#E9ECF0] text-[#111315] rounded-md transition-colors"
+              className="w-full h-9 flex items-center justify-center gap-2 text-[12.5px] font-medium bg-subtle hover:bg-muted text-fg rounded-md transition-colors"
             >
               <Shuffle className="w-3.5 h-3.5" />
               <span>Shuffle Colors</span>
@@ -961,7 +995,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     type="color"
                     value={/^#[0-9a-fA-F]{6}$/.test(hex) ? hex : '#2563EB'}
                     onChange={(e) => handleHexChange(idx, e.target.value.toUpperCase())}
-                    className="w-8 h-8 rounded border border-[#E2E5EA] cursor-pointer shrink-0 p-0.5 bg-white"
+                    className="w-8 h-8 rounded border border-border cursor-pointer shrink-0 p-0.5 bg-surface"
                     aria-label={`Brand color ${idx + 1}`}
                   />
                   <input
@@ -969,16 +1003,16 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     value={hex}
                     onChange={(e) => handleHexChange(idx, e.target.value)}
                     placeholder="#2563EB"
-                    className="flex-1 h-8 px-2.5 font-studio-mono text-[12px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+                    className="flex-1 h-8 px-2.5 font-studio-mono text-[12px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
                   />
-                  <span className="text-[11px] text-[#6B7280] w-14 shrink-0">
+                  <span className="text-[11px] text-fg-subtle w-14 shrink-0">
                     {idx === 0 ? 'Primary' : idx === 1 ? 'Surface' : 'Alt'}
                   </span>
                   {dna.customBrandHex.length > 1 && (
                     <button
                       type="button"
                       onClick={() => handleRemoveBrandHex(idx)}
-                      className="p-1 text-[#6B7280] hover:text-[#DC2626]"
+                      className="p-1 text-fg-subtle hover:text-danger"
                       aria-label="Remove brand color"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -990,7 +1024,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 <button
                   type="button"
                   onClick={handleAddBrandHex}
-                  className="w-full h-8 flex items-center justify-center gap-1.5 text-[12px] font-medium text-[#374151] border border-dashed border-[#D1D5DB] hover:border-[#111315] hover:text-[#111315] rounded-md transition-colors"
+                  className="w-full h-8 flex items-center justify-center gap-1.5 text-[12px] font-medium text-fg-muted border border-dashed border-border-strong hover:border-fg hover:text-fg rounded-md transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Brand Hex ({dna.customBrandHex.length}/3)</span>
@@ -1003,7 +1037,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         {/* SECTION 6: TYPOGRAPHY (GOOGLE FONTS ONLY) */}
         <section className="p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+            <h2 className="font-studio-display text-[13px] font-semibold text-fg">
               Typography (Google Fonts)
             </h2>
             <button
@@ -1012,8 +1046,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               title={locks.fonts ? 'Unlock Fonts' : 'Lock Fonts during regeneration'}
               className={`flex items-center gap-1 text-[11.5px] font-medium px-2 py-1 rounded transition-colors ${
                 locks.fonts
-                  ? 'bg-[#111315] text-white'
-                  : 'text-[#6B7280] hover:text-[#111315] hover:bg-[#F4F5F7]'
+                  ? 'bg-inverse text-inverse-fg'
+                  : 'text-fg-subtle hover:text-fg hover:bg-subtle'
               }`}
             >
               {locks.fonts ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
@@ -1022,7 +1056,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="pairing-select" className="block text-[12px] font-medium text-[#525866]">
+            <label htmlFor="pairing-select" className="block text-[12px] font-medium text-fg-muted">
               Curated Font Pairing
             </label>
             <select
@@ -1036,7 +1070,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   onChangeDNA({ headingFont: found.heading, bodyFont: found.body });
                 }
               }}
-              className="w-full h-9 px-2.5 text-[12.5px] bg-[#F8F9FA] border border-[#E2E5EA] rounded-md text-[#111315] focus:outline-none focus:border-[#2563EB]"
+              className="w-full h-9 px-2.5 text-[12.5px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               {CURATED_FONT_PAIRINGS.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -1058,9 +1092,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 setFontSearch('');
                 setFontPickerTarget(fontPickerTarget === 'heading' ? null : 'heading');
               }}
-              className="flex flex-col items-start p-2 rounded-md border border-[#E2E5EA] hover:border-[#111315] bg-[#F8F9FA] text-left transition-colors"
+              className="flex flex-col items-start p-2 rounded-md border border-border hover:border-fg bg-subtle text-left transition-colors"
             >
-              <span className="text-[10.5px] text-[#6B7280] flex items-center justify-between w-full">
+              <span className="text-[10.5px] text-fg-subtle flex items-center justify-between w-full">
                 Heading
                 {fontPickerTarget === 'heading' ? (
                   <ChevronUp className="w-3 h-3" />
@@ -1068,7 +1102,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   <ChevronDown className="w-3 h-3" />
                 )}
               </span>
-              <span className="text-[12px] font-semibold text-[#111315] truncate w-full">
+              <span className="text-[12px] font-semibold text-fg truncate w-full">
                 {dna.headingFont}
               </span>
             </button>
@@ -1079,9 +1113,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 setFontSearch('');
                 setFontPickerTarget(fontPickerTarget === 'body' ? null : 'body');
               }}
-              className="flex flex-col items-start p-2 rounded-md border border-[#E2E5EA] hover:border-[#111315] bg-[#F8F9FA] text-left transition-colors"
+              className="flex flex-col items-start p-2 rounded-md border border-border hover:border-fg bg-subtle text-left transition-colors"
             >
-              <span className="text-[10.5px] text-[#6B7280] flex items-center justify-between w-full">
+              <span className="text-[10.5px] text-fg-subtle flex items-center justify-between w-full">
                 Body
                 {fontPickerTarget === 'body' ? (
                   <ChevronUp className="w-3 h-3" />
@@ -1089,26 +1123,26 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   <ChevronDown className="w-3 h-3" />
                 )}
               </span>
-              <span className="text-[12px] font-semibold text-[#111315] truncate w-full">
+              <span className="text-[12px] font-semibold text-fg truncate w-full">
                 {dna.bodyFont}
               </span>
             </button>
           </div>
 
           {fontPickerTarget && (
-            <div className="border border-[#E2E5EA] rounded-md bg-white overflow-hidden">
-              <div className="flex items-center gap-2 px-2.5 py-2 border-b border-[#ECEEF2]">
-                <Search className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
+            <div className="border border-border rounded-md bg-surface overflow-hidden">
+              <div className="flex items-center gap-2 px-2.5 py-2 border-b border-border">
+                <Search className="w-3.5 h-3.5 text-fg-subtle shrink-0" />
                 <input
                   type="text"
                   value={fontSearch}
                   onChange={(e) => setFontSearch(e.target.value)}
                   placeholder={`Search ${fontPickerTarget} Google Font...`}
-                  className="w-full text-[12px] text-[#111315] focus:outline-none"
+                  className="w-full text-[12px] text-fg focus:outline-none"
                   autoFocus
                 />
               </div>
-              <div className="max-h-40 overflow-y-auto divide-y divide-[#F4F5F7]">
+              <div className="max-h-40 overflow-y-auto divide-y divide-border">
                 {filteredFonts.map((font) => {
                   const selected =
                     fontPickerTarget === 'heading'
@@ -1129,14 +1163,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       }}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 text-[12px] text-left transition-colors ${
                         selected
-                          ? 'bg-[#111315] text-white'
-                          : 'hover:bg-[#F4F5F7] text-[#111315]'
+                          ? 'bg-inverse text-inverse-fg'
+                          : 'hover:bg-subtle text-fg'
                       }`}
                     >
                       <span className="truncate">{font.family}</span>
                       <span
                         className={`text-[10.5px] ${
-                          selected ? 'text-white/70' : 'text-[#6B7280]'
+                          selected ? 'text-inverse-fg/70' : 'text-fg-subtle'
                         }`}
                       >
                         {font.category}
@@ -1149,8 +1183,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           )}
 
           <div className="flex items-center justify-between pt-1">
-            <span className="text-[12px] font-medium text-[#525866]">Modular Scale</span>
-            <div className="flex items-center gap-1 p-0.5 bg-[#F4F5F7] rounded-md">
+            <span className="text-[12px] font-medium text-fg-muted">Modular Scale</span>
+            <div className="flex items-center gap-1 p-0.5 bg-subtle rounded-md">
               {([1.25, 1.333] as TypeScaleRatio[]).map((scale) => (
                 <button
                   key={scale}
@@ -1158,8 +1192,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   onClick={() => onChangeDNA({ typeScale: scale })}
                   className={`px-2.5 py-1 font-studio-mono text-[11px] font-medium rounded transition-colors ${
                     dna.typeScale === scale
-                      ? 'bg-white text-[#111315] shadow-xs'
-                      : 'text-[#525866] hover:text-[#111315]'
+                      ? 'bg-surface text-fg shadow-xs'
+                      : 'text-fg-muted hover:text-fg'
                   }`}
                 >
                   {scale}×

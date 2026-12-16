@@ -65,16 +65,16 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
   const [addOpen, setAddOpen] = useState(false);
 
   return (
-    <div className="bg-white border-t border-[#E4E6EB] px-4 py-3 shrink-0 relative">
+    <div className="bg-bg border-t border-border px-4 py-3 shrink-0 relative">
       <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-2 text-[12px] text-[#525866]">
-          <span className="font-studio-display font-semibold text-[#111315]">Deck Slides</span>
+        <div className="flex items-center gap-2 text-[12px] text-fg-muted">
+          <span className="font-studio-display font-semibold text-fg">Deck Slides</span>
           <span aria-hidden="true">·</span>
           <span className="font-studio-mono">
             {slides.length} {slides.length === 1 ? 'slide' : 'slides'}
           </span>
           <span aria-hidden="true">·</span>
-          <span className="text-[#6B7280]">New slides inherit Visual DNA automatically</span>
+          <span className="text-fg-subtle">New slides inherit Visual DNA automatically</span>
         </div>
       </div>
 
@@ -87,14 +87,14 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
               key={slide.id}
               className={`group relative shrink-0 w-[184px] rounded-md border transition-colors cursor-pointer ${
                 isActive
-                  ? 'border-[#111315] bg-[#F8F9FA]'
-                  : 'border-[#E4E6EB] bg-white hover:border-[#9CA3AF]'
+                  ? 'border-fg bg-subtle'
+                  : 'border-border bg-surface hover:border-border-strong'
               }`}
               onClick={() => onSelectSlide(slide.id)}
             >
               {/* Miniature 16:9 Live Preview */}
               <div className="p-1.5">
-                <div className="rounded-[3px] overflow-hidden border border-[#E4E6EB]">
+                <div className="rounded-[3px] overflow-hidden border border-border">
                   <SlideCanvas slide={slide} interactive={false} />
                 </div>
               </div>
@@ -103,14 +103,14 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
               <div className="px-2 pb-1.5 flex items-center justify-between gap-1">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-studio-mono text-[11px] font-semibold text-[#111315]">
+                    <span className="font-studio-mono text-[11px] font-semibold text-fg">
                       {num}
                     </span>
-                    <span className="text-[11.5px] font-medium text-[#374151] truncate">
+                    <span className="text-[11.5px] font-medium text-fg-muted truncate">
                       {slide.name}
                     </span>
                   </div>
-                  <div className="text-[10px] text-[#6B7280] truncate">
+                  <div className="text-[10px] text-fg-subtle truncate">
                     {slide.overrideDNA ? 'Custom DNA' : 'Inherited DNA'} ·{' '}
                     {slide.structure === 'bento'
                       ? `${slide.bentoCount}-Box`
@@ -128,7 +128,7 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
                       type="button"
                       onClick={() => onMoveSlide(slide.id, -1)}
                       title="Move Left"
-                      className="p-1 rounded hover:bg-[#E9ECF0] text-[#525866]"
+                      className="p-1 rounded hover:bg-muted text-fg-muted"
                     >
                       <ChevronLeft className="w-3 h-3" />
                     </button>
@@ -138,7 +138,7 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
                       type="button"
                       onClick={() => onMoveSlide(slide.id, 1)}
                       title="Move Right"
-                      className="p-1 rounded hover:bg-[#E9ECF0] text-[#525866]"
+                      className="p-1 rounded hover:bg-muted text-fg-muted"
                     >
                       <ChevronRight className="w-3 h-3" />
                     </button>
@@ -147,7 +147,7 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
                     type="button"
                     onClick={() => onDuplicateSlide(slide.id)}
                     title="Duplicate Slide"
-                    className="p-1 rounded hover:bg-[#E9ECF0] text-[#525866]"
+                    className="p-1 rounded hover:bg-muted text-fg-muted"
                   >
                     <Copy className="w-3 h-3" />
                   </button>
@@ -156,7 +156,7 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
                       type="button"
                       onClick={() => onDeleteSlide(slide.id)}
                       title="Delete Slide"
-                      className="p-1 rounded hover:bg-[#FEE2E2] text-[#DC2626]"
+                      className="p-1 rounded hover:bg-danger-soft text-danger"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -172,11 +172,11 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
           <button
             type="button"
             onClick={() => setAddOpen((prev) => !prev)}
-            className="w-[152px] h-full min-h-[126px] rounded-md border border-dashed border-[#C7CDD6] hover:border-[#111315] hover:bg-[#F8F9FA] flex flex-col items-center justify-center gap-1.5 text-[#374151] transition-colors"
+            className="w-[152px] h-full min-h-[126px] rounded-md border border-dashed border-border-strong hover:border-fg hover:bg-subtle flex flex-col items-center justify-center gap-1.5 text-fg-muted hover:text-fg transition-colors"
           >
             <Plus className="w-4 h-4" />
             <span className="text-[12.5px] font-medium">Add Slide</span>
-            <span className="text-[10.5px] text-[#6B7280]">Inherits DNA</span>
+            <span className="text-[10.5px] text-fg-subtle">Inherits DNA</span>
           </button>
         </div>
       </div>
@@ -188,15 +188,15 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
             className="fixed inset-0 z-40"
             onClick={() => setAddOpen(false)}
           />
-          <div className="absolute bottom-full mb-2 left-4 z-50 w-[440px] max-w-[calc(100vw-2rem)] bg-white border border-[#D8DCE3] rounded-lg shadow-lg p-4">
+          <div className="absolute bottom-full mb-2 left-4 z-50 w-[440px] max-w-[calc(100vw-2rem)] bg-raised border border-border rounded-lg shadow-xl p-4">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
-                <LayoutGrid className="w-4 h-4 text-[#111315]" />
-                <h3 className="font-studio-display text-[13px] font-semibold text-[#111315]">
+                <LayoutGrid className="w-4 h-4 text-fg" />
+                <h3 className="font-studio-display text-[13px] font-semibold text-fg">
                   Add New Slide to Deck
                 </h3>
               </div>
-              <span className="text-[11px] text-[#6B7280]">Inherits current Visual DNA</span>
+              <span className="text-[11px] text-fg-subtle">Inherits current Visual DNA</span>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               {QUICK_ADD_PRESETS.map((preset) => (
@@ -212,12 +212,12 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
                     });
                     setAddOpen(false);
                   }}
-                  className="flex items-center justify-between px-3 py-2 rounded-md border border-[#ECEEF2] hover:border-[#111315] hover:bg-[#F8F9FA] text-left transition-colors"
+                  className="flex items-center justify-between px-3 py-2 rounded-md border border-border hover:border-fg hover:bg-subtle text-left transition-colors"
                 >
-                  <span className="text-[12px] font-medium text-[#111315] truncate">
+                  <span className="text-[12px] font-medium text-fg truncate">
                     {preset.label}
                   </span>
-                  <span className="font-studio-mono text-[10.5px] text-[#6B7280] shrink-0 ml-2">
+                  <span className="font-studio-mono text-[10.5px] text-fg-subtle shrink-0 ml-2">
                     {preset.detail}
                   </span>
                 </button>

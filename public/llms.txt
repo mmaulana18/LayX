@@ -1,0 +1,57 @@
+# Modula — Editorial Presentation Pattern Registry & Design Matrix
+
+> Modula is an open editorial slide pattern library and design matrix for presenters and AI agents (ChatGPT, Claude, Gemini, Cursor). Use this specification so AI-generated presentations obey real editorial design theory (Swiss grid, Golden Ratio, 60-30-10 color harmony, strict word budgets) and never produce generic AI slop.
+
+## Machine-Readable Registry
+- Full Pattern Index (JSON): ./registry/index.json
+
+## Output Contract (modula_deck_v1)
+When asked to design a presentation using Modula, return ONE valid JSON code block following `modula_deck_v1` so the presenter can paste it directly into Modula Compiler to export Editable PPTX (Canva/PowerPoint), Offline Local HTML Presentation, or Figma Vector SVG:
+
+```json
+{
+  "schema": "modula_deck_v1",
+  "deckTitle": "Presentation Title",
+  "brandName": "BRAND",
+  "style": "swiss-brutalist",
+  "slides": [
+    {
+      "patternId": "cover-color-mosaic",
+      "eyebrow": "BRIEFING · 2026",
+      "title": "Concise Headline (<= 6 words)",
+      "subtitle": "One crisp framing sentence."
+    }
+  ]
+}
+```
+
+## Available Aesthetic Styles
+- `minimal-editorial` (Swiss editorial calm, clean white ground, sharp hierarchy)
+- `modern-tech` (Clean SaaS bento, hairline structure, crisp metrics)
+- `swiss-brutalist` (High-contrast typographic grid, zero radius, monumental scale)
+- `color-block-mosaic` (Bold chromatic tiles, flat geometric architecture)
+- `editorial-magazine` (High-contrast serif headings, generous whitespace)
+- `corporate-bold` (Executive consulting clarity, restrained slate & accent)
+- `warm-organic` (Warm paper ground, earthy tonal rhythm)
+- `dark-mode` (Low-glare charcoal studio with crisp focal accent)
+
+## Anti-AI-Slop Design Theory Rules (Mandatory)
+1. Never repeat the same `patternId` on two consecutive slides.
+2. Enforce strict word budgets: headlines <= 6–7 words, subtitles <= 16 words, item details <= 12–16 words.
+3. Preserve >= 28% whitespace on every 1920x1080 slide.
+4. Reserve the 10% accent color exclusively for the primary focal anchor or terminal KPI milestone.
+5. Alternate narrative rhythm: Cover -> Context/Capability -> Quantified Data -> Roadmap/Comparison -> Quote/Closing.
+
+## Curated Pattern IDs
+- Cover: `cover-color-mosaic`, `cover-device-hero`, `cover-swiss-poster`, `cover-panoramic-band`
+- Agenda: `agenda-pillar-grid`, `agenda-horizontal-strips`
+- Content: `content-icon-matrix`, `content-device-showcase`, `content-editorial-split`, `content-thesis-evidence`
+- Infographic / Data: `infographic-staircase-kpi`, `infographic-number-mosaic`, `infographic-kpi-dashboard`, `infographic-process-funnel`
+- Timeline: `timeline-arc-growth`, `timeline-horizontal-rail`, `timeline-gantt-roadmap`, `timeline-zigzag-spine`
+- Comparison: `comparison-feature-matrix`, `comparison-split-columns`, `comparison-versus-focal`
+- Divider: `divider-contrast-block`, `divider-golden-band`
+- Quote: `quote-metric-spotlight`, `quote-visual-split`
+- Closing: `closing-cta-takeaways`, `closing-action-grid`
+- Bento: `bento-executive-5`, `bento-metrics-6`
+- Landing Hero: `landing-dual-device`, `landing-split-proof`
+- Brand Sheet: `brand-poster-specimen`, `brand-matrix-2x2`

@@ -1,10 +1,163 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-canvas: var(--canvas);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-subtle: var(--subtle);
+  --color-muted: var(--muted);
+  --color-track: var(--track);
+  --color-track-strong: var(--track-strong);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-select: var(--select);
+  --color-select-soft: var(--select-soft);
+  --color-select-text: var(--select-text);
+  --color-inverse: var(--inverse);
+  --color-inverse-fg: var(--inverse-fg);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+}
+
 @layer base {
   :root {
     --font-studio-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-studio-body: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-studio-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Core semantic surface & typography tokens (Light / Standard) */
+    --bg: #ffffff;
+    --canvas: #f4f4f6;
+    --surface: #ffffff;
+    --raised: #ffffff;
+    --subtle: #f4f4f6;
+    --muted: #ececef;
+    --track: #e4e4e8;
+    --track-strong: #d2d2d9;
+    --border: #e4e4e7;
+    --border-strong: #c8c8d0;
+
+    --fg: #111315;
+    --fg-muted: #525866;
+    --fg-subtle: #717684;
+    --inverse: #111315;
+    --inverse-fg: #ffffff;
+
+    /* Accent defaults (Blue) */
+    --select: #2563eb;
+    --select-soft: #eff6ff;
+    --select-text: #1d4ed8;
+
+    /* Status tokens */
+    --success: #0f766e;
+    --success-soft: #f0fdfa;
+    --warning: #b45309;
+    --danger: #dc2626;
+    --danger-soft: #fef2f2;
+  }
+
+  /* Studio flat-tonal look (softer structural lines, tonal block separation) */
+  :root[data-look='studio'] {
+    --bg: #fafafa;
+    --canvas: #ededf0;
+    --surface: #ffffff;
+    --raised: #ffffff;
+    --subtle: #efeff2;
+    --muted: #e5e5ea;
+    --border: #eaeaee;
+    --border-strong: #d4d4dc;
+  }
+
+  /* Dark mode semantic tokens */
+  :root.dark {
+    --bg: #0c0d10;
+    --canvas: #07080a;
+    --surface: #13151a;
+    --raised: #191c22;
+    --subtle: #1a1d24;
+    --muted: #222630;
+    --track: #272b36;
+    --track-strong: #363c4b;
+    --border: #232732;
+    --border-strong: #383e4e;
+
+    --fg: #f4f5f7;
+    --fg-muted: #a1a8b8;
+    --fg-subtle: #737b8c;
+    --inverse: #f4f5f7;
+    --inverse-fg: #0c0d10;
+
+    --select: #3b82f6;
+    --select-soft: rgba(59, 130, 246, 0.14);
+    --select-text: #93c5fd;
+
+    --success: #2dd4bf;
+    --success-soft: rgba(45, 212, 191, 0.14);
+    --warning: #f59e0b;
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.14);
+  }
+
+  :root.dark[data-look='studio'] {
+    --bg: #101216;
+    --canvas: #090a0d;
+    --surface: #161920;
+    --subtle: #1d212a;
+    --border: #1f232e;
+  }
+
+  /* Accent presets */
+  :root[data-accent='graphite'] {
+    --select: #18181b;
+    --select-soft: #f4f4f5;
+    --select-text: #18181b;
+  }
+  :root.dark[data-accent='graphite'] {
+    --select: #e4e4e7;
+    --select-soft: rgba(228, 228, 231, 0.12);
+    --select-text: #f4f4f5;
+  }
+
+  :root[data-accent='violet'] {
+    --select: #6d28d9;
+    --select-soft: #f5f3ff;
+    --select-text: #5b21b6;
+  }
+  :root.dark[data-accent='violet'] {
+    --select: #8b5cf6;
+    --select-soft: rgba(139, 92, 246, 0.15);
+    --select-text: #c4b5fd;
+  }
+
+  :root[data-accent='teal'] {
+    --select: #0f766e;
+    --select-soft: #f0fdfa;
+    --select-text: #115e59;
+  }
+  :root.dark[data-accent='teal'] {
+    --select: #14b8a6;
+    --select-soft: rgba(20, 184, 166, 0.15);
+    --select-text: #5eead4;
+  }
+
+  :root[data-accent='orange'] {
+    --select: #c2410c;
+    --select-soft: #fff7ed;
+    --select-text: #9a3412;
+  }
+  :root.dark[data-accent='orange'] {
+    --select: #f97316;
+    --select-soft: rgba(249, 115, 22, 0.15);
+    --select-text: #fdba74;
   }
 
   html,
@@ -12,6 +165,8 @@
   #root {
     height: 100%;
     font-family: var(--font-studio-body);
+    background-color: var(--canvas);
+    color: var(--fg);
   }
 }
 
@@ -28,7 +183,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp custom scrollbars for studio panels */
+/* Crisp custom scrollbars driven by semantic tokens */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -39,10 +194,20 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(17, 19, 21, 0.16);
+  background: var(--track-strong);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(17, 19, 21, 0.3);
+  background: var(--fg-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

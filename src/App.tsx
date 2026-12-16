@@ -12,6 +12,12 @@ import {
   Shuffle,
   LayoutGrid,
   Square,
+  SlidersHorizontal,
+  Sun,
+  Moon,
+  Globe,
+  FileCode2,
+  Copy,
 } from 'lucide-react';
 import {
   AestheticStyle,
@@ -32,6 +38,7 @@ import { createDefaultContextSpec } from './engine/contentBank';
 import {
   getAutoPaletteCount,
   resolvePalette,
+  WORLD_STYLE_PRESETS,
 } from './engine/colorEngine';
 import {
   CURATED_FONT_PAIRINGS,
@@ -43,20 +50,57 @@ import {
   generateExploreWallBatch,
   generateUniqueSlide,
 } from './engine/layoutGenerator';
+import { PatternSpec } from './engine/patternRegistry';
 import { exportSlidesToPptx } from './engine/pptxExporter';
+import {
+  copySlideSvgToClipboard,
+  exportSlidesToHtmlDeck,
+  exportSlideToFigmaSvg,
+} from './engine/webAndFigmaExporter';
 import { CANVAS_H, CANVAS_W } from './engine/mathUtils';
 import { SlideCanvas } from './components/SlideCanvas';
 import { ControlPanel } from './components/ControlPanel';
 import { DeckFilmstrip } from './components/DeckFilmstrip';
 import { ExploreWall } from './components/ExploreWall';
+import { PatternLibrary } from './components/PatternLibrary';
+import { AiDeckCompiler } from './components/AiDeckCompiler';
 
 const STORAGE_KEY = 'modula_studio_deck_v1';
+const APPEARANCE_KEY = 'modula_ui_appearance_v1';
+
+type WorkspaceTab = 'library' | 'studio' | 'compiler';
+type UiThemeMode = 'light' | 'dark';
+type UiLookMode = 'standard' | 'studio';
+type UiAccent = 'blue' | 'graphite' | 'violet' | 'teal' | 'orange';
+
+interface UiAppearance {
+  theme: UiThemeMode;
+  look: UiLookMode;
+  accent: UiAccent;
+}
 
 interface PersistedState {
   deckDNA: VisualDNA;
   slides: GeneratedSlide[];
   activeSlideId: string;
   recentSignatures: string[];
+}
+
+function loadAppearance(): UiAppearance {
+  try {
+    const raw = localStorage.getItem(APPEARANCE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<UiAppearance>;
+      return {
+        theme: parsed.theme === 'dark' ? 'dark' : 'light',
+        look: parsed.look === 'studio' ? 'studio' : 'standard',
+        accent: parsed.accent || 'blue',
+      };
+    }
+  } catch {
+    // Fallback to clean default
+  }
+  return { theme: 'light', look: 'standard', accent: 'blue' };
 }
 
 function createInitialDNA(): VisualDNA {
@@ -106,12 +150,15 @@ function loadInitialState(): PersistedState {
     {
       canvasMode: 'presentation',
       archetype: 'cover',
-      structure: 'bento',
+      structure: 'editorial',
       proportionSystem: 'golden',
       bentoCount: 5,
       bentoHeader: 'top',
       focalPreference: 'typography',
-      contextSpec: createDefaultContextSpec(),
+      contextSpec: {
+        ...createDefaultContextSpec(),
+        coverTopology: 'color-block-mosaic',
+      },
       dna: deckDNA,
     },
     []
@@ -125,8 +172,20 @@ function loadInitialState(): PersistedState {
   };
 }
 
+const ACCENT_SWATCHES: { id: UiAccent; label: string; dot: string }[] = [
+  { id: 'blue', label: 'Blue', dot: '#2563EB' },
+  { id: 'graphite', label: 'Graphite', dot: '#18181B' },
+  { id: 'violet', label: 'Violet', dot: '#6D28D9' },
+  { id: 'teal', label: 'Teal', dot: '#0F766E' },
+  { id: 'orange', label: 'Orange', dot: '#C2410C' },
+];
+
 export default function App() {
   const initial = useMemo(() => loadInitialState(), []);
+
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('library');
+  const [appearance, setAppearance] = useState<UiAppearance>(() => loadAppearance());
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
 
   const [deckDNA, setDeckDNA] = useState<VisualDNA>(initial.deckDNA);
   const [slides, setSlides] = useState<GeneratedSlide[]>(initial.slides);
@@ -134,8 +193,12 @@ export default function App() {
   const [recentSignatures, setRecentSignatures] = useState<string[]>(initial.recentSignatures);
 
   // Undo / Redo snapshot stacks
-  const [past, setPast] = useState<{ slides: GeneratedSlide[]; deckDNA: VisualDNA; activeSlideId: string }[]>([]);
-  const [future, setFuture] = useState<{ slides: GeneratedSlide[]; deckDNA: VisualDNA; activeSlideId: string }[]>([]);
+  const [past, setPast] = useState<
+    { slides: GeneratedSlide[]; deckDNA: VisualDNA; activeSlideId: string }[]
+  >([]);
+  const [future, setFuture] = useState<
+    { slides: GeneratedSlide[]; deckDNA: VisualDNA; activeSlideId: string }[]
+  >([]);
 
   const [locks, setLocks] = useState<LayoutLocks>({
     colors: true,
@@ -149,6 +212,7 @@ export default function App() {
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportState, setExportState] = useState<'idle' | 'exporting' | 'done'>('idle');
+  const [exportToast, setExportToast] = useState<string | null>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
 
   const activeSlide = useMemo(
@@ -160,6 +224,19 @@ export default function App() {
     () => activeSlide.elements.find((e) => e.id === selectedElementId) || null,
     [activeSlide, selectedElementId]
   );
+
+  // Sync UI Stacks semantic design tokens to root <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', appearance.theme === 'dark');
+    root.dataset.look = appearance.look;
+    root.dataset.accent = appearance.accent;
+    try {
+      localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [appearance]);
 
   // Persist deck, DNA, and recent anti-repeat signatures to localStorage
   useEffect(() => {
@@ -181,6 +258,11 @@ export default function App() {
     loadGoogleFont(activeSlide.dna.headingFont);
     loadGoogleFont(activeSlide.dna.bodyFont);
   }, [activeSlide.dna.headingFont, activeSlide.dna.bodyFont]);
+
+  const showToast = useCallback((msg: string) => {
+    setExportToast(msg);
+    setTimeout(() => setExportToast((prev) => (prev === msg ? null : prev)), 2200);
+  }, []);
 
   const pushHistory = useCallback(() => {
     setPast((prev) => [...prev.slice(-24), { slides, deckDNA, activeSlideId }]);
@@ -259,7 +341,9 @@ export default function App() {
         }
         if (!locks.colors && nextDNA.colorMode === 'auto') {
           const count = getAutoPaletteCount(nextDNA.aesthetic);
-          const nextIdx = (nextDNA.paletteIndex + 1 + Math.floor(Math.random() * Math.max(1, count - 1))) % count;
+          const nextIdx =
+            (nextDNA.paletteIndex + 1 + Math.floor(Math.random() * Math.max(1, count - 1))) %
+            count;
           nextDNA = {
             ...nextDNA,
             paletteIndex: nextIdx,
@@ -344,8 +428,7 @@ export default function App() {
         merged.customBrandHex
       );
 
-      const geometryChanged =
-        patch.margin !== undefined || patch.gutter !== undefined;
+      const geometryChanged = patch.margin !== undefined || patch.gutter !== undefined;
 
       if (activeSlide.overrideDNA) {
         if (geometryChanged) {
@@ -404,6 +487,29 @@ export default function App() {
     [activeSlide, deckDNA, pushHistory]
   );
 
+  /** Updates entire deck aesthetic smoothly from Pattern Library global style switcher */
+  const handleChangeGlobalStyle = useCallback(
+    (style: AestheticStyle) => {
+      const recipe = WORLD_STYLE_PRESETS.find((w) => w.id === style);
+      if (recipe) {
+        loadGoogleFont(recipe.headingFont);
+        loadGoogleFont(recipe.bodyFont);
+        handleChangeDNA({
+          aesthetic: recipe.id,
+          surfaceStyle: recipe.surfaceStyle,
+          cornerRadius: recipe.cornerRadius,
+          headingFont: recipe.headingFont,
+          bodyFont: recipe.bodyFont,
+          colorMode: 'auto',
+          paletteIndex: 0,
+        });
+      } else {
+        handleChangeDNA({ aesthetic: style });
+      }
+    },
+    [handleChangeDNA]
+  );
+
   /** Updates Context & Content Form settings; preserves layout topology during text typing */
   const handleChangeContextSpec = useCallback(
     (patch: Partial<ContextSpec>) => {
@@ -415,9 +521,7 @@ export default function App() {
       const keys = Object.keys(patch) as (keyof ContextSpec)[];
       const textOnlyUpdate =
         keys.length > 0 &&
-        keys.every(
-          (k) => k === 'customTitle' || k === 'brandName' || k === 'chapterNumber'
-        );
+        keys.every((k) => k === 'customTitle' || k === 'brandName' || k === 'chapterNumber');
       regenerateActiveSlide({ contextSpec: nextContextSpec }, false, textOnlyUpdate);
     },
     [activeSlide.contextSpec, regenerateActiveSlide]
@@ -466,7 +570,7 @@ export default function App() {
           bentoHeader: activeSlide.bentoHeader,
           focalPreference: activeSlide.focalPreference,
           contextSpec: createDefaultContextSpec(),
-          dna: deckDNA, // Automatic Visual DNA Inheritance!
+          dna: deckDNA,
         },
         recentSignatures,
         undefined,
@@ -564,6 +668,107 @@ export default function App() {
     [activeSlide.id, pushHistory]
   );
 
+  /** Opens a curated pattern from the Pattern Library directly into Studio Canvas */
+  const handleUsePatternFromLibrary = useCallback(
+    (patternSlide: GeneratedSlide, adoptDNA: boolean) => {
+      pushHistory();
+      const targetDNA = adoptDNA
+        ? structuredClone(patternSlide.dna)
+        : structuredClone(activeSlide.dna);
+      const nextSlide: GeneratedSlide = {
+        ...structuredClone(patternSlide),
+        id: activeSlide.id,
+        overrideDNA: activeSlide.overrideDNA,
+        dna: targetDNA,
+        createdAt: Date.now(),
+      };
+      if (adoptDNA) {
+        loadGoogleFont(targetDNA.headingFont);
+        loadGoogleFont(targetDNA.bodyFont);
+      }
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id === activeSlide.id) return nextSlide;
+          if (adoptDNA && !activeSlide.overrideDNA && !s.overrideDNA) {
+            return { ...s, dna: structuredClone(targetDNA) };
+          }
+          return s;
+        })
+      );
+      if (adoptDNA && !activeSlide.overrideDNA) {
+        setDeckDNA(targetDNA);
+      }
+      setSelectedElementId(null);
+      setViewMode('canvas');
+      setWorkspaceTab('studio');
+    },
+    [activeSlide.dna, activeSlide.id, activeSlide.overrideDNA, pushHistory]
+  );
+
+  /** Generates a unique non-identical topological remix of a curated pattern and opens Studio */
+  const handleRemixPattern = useCallback(
+    (spec: PatternSpec, dna: VisualDNA) => {
+      pushHistory();
+      const remixed = generateUniqueSlide(
+        {
+          canvasMode: spec.canvasMode,
+          archetype: spec.archetype,
+          structure: spec.structure,
+          proportionSystem: spec.proportionSystem,
+          bentoCount: spec.bentoCount ?? 5,
+          bentoHeader: spec.bentoHeader ?? 'top',
+          focalPreference: spec.archetype === 'infographic' ? 'data' : 'typography',
+          contextSpec: {
+            ...createDefaultContextSpec(),
+            // Keep category/context strict, but set topology to auto for a fresh unique remix
+            itemCount: spec.contextPatch.itemCount ?? 4,
+            comparisonMode: spec.contextPatch.comparisonMode ?? 'before-after',
+          },
+          dna: structuredClone(dna),
+        },
+        recentSignatures,
+        activeSlide.id,
+        activeSlide.overrideDNA
+      );
+      setSlides((prev) => prev.map((s) => (s.id === activeSlide.id ? remixed : s)));
+      setRecentSignatures((prev) => [...prev.slice(-20), remixed.signature]);
+      setSelectedElementId(null);
+      setViewMode('canvas');
+      setWorkspaceTab('studio');
+    },
+    [activeSlide.id, activeSlide.overrideDNA, pushHistory, recentSignatures]
+  );
+
+  const handleAddPatternToDeck = useCallback(
+    (patternSlide: GeneratedSlide) => {
+      pushHistory();
+      const added: GeneratedSlide = {
+        ...structuredClone(patternSlide),
+        id: `slide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: Date.now(),
+      };
+      setSlides((prev) => [...prev, added]);
+      setActiveSlideId(added.id);
+      showToast(`Added "${added.name}" to Deck`);
+    },
+    [pushHistory, showToast]
+  );
+
+  /** Applies a full AI-compiled deck from the AI Compiler into Studio */
+  const handleApplyCompiledDeck = useCallback(
+    (compiledSlides: GeneratedSlide[], compiledDNA: VisualDNA) => {
+      pushHistory();
+      setDeckDNA(compiledDNA);
+      setSlides(compiledSlides);
+      setActiveSlideId(compiledSlides[0].id);
+      setSelectedElementId(null);
+      setViewMode('canvas');
+      setWorkspaceTab('studio');
+      showToast(`Loaded ${compiledSlides.length} AI slides into Studio`);
+    },
+    [pushHistory, showToast]
+  );
+
   const buildExploreParams = useCallback(
     () => ({
       canvasMode: activeSlide.canvasMode,
@@ -601,13 +806,13 @@ export default function App() {
     });
   }, [buildExploreParams, exploreWorldStyles]);
 
-  // Keep Explore Wall synced automatically when switching context (mode/archetype) while wall is open
   useEffect(() => {
-    if (viewMode === 'explore') {
+    if (workspaceTab === 'studio' && viewMode === 'explore') {
       const batch = generateExploreWallBatch(buildExploreParams(), 9, exploreWorldStyles, []);
       setExploreCards(batch);
     }
   }, [
+    workspaceTab,
     viewMode,
     activeSlide.canvasMode,
     activeSlide.archetype,
@@ -619,7 +824,9 @@ export default function App() {
   const handleUseExploreCard = useCallback(
     (card: ExploreWallCard, adoptStyle: boolean) => {
       pushHistory();
-      const targetDNA = adoptStyle ? structuredClone(card.slide.dna) : structuredClone(activeSlide.dna);
+      const targetDNA = adoptStyle
+        ? structuredClone(card.slide.dna)
+        : structuredClone(activeSlide.dna);
       const appliedSlide: GeneratedSlide = {
         ...structuredClone(card.slide),
         id: activeSlide.id,
@@ -668,13 +875,30 @@ export default function App() {
   );
 
   const handleExport = useCallback(
-    async (scope: 'deck' | 'current') => {
+    async (format: 'pptx-deck' | 'pptx-current' | 'html-deck' | 'figma-svg' | 'copy-svg') => {
       setExportMenuOpen(false);
+      const idx = slides.findIndex((s) => s.id === activeSlide.id);
+      if (format === 'html-deck') {
+        exportSlidesToHtmlDeck(slides, activeSlide.name || 'Modula Deck');
+        showToast('Local Web Deck (.html) Downloaded');
+        return;
+      }
+      if (format === 'figma-svg') {
+        exportSlideToFigmaSvg(activeSlide, Math.max(0, idx));
+        showToast('Figma Vector (.svg) Downloaded');
+        return;
+      }
+      if (format === 'copy-svg') {
+        const ok = await copySlideSvgToClipboard(activeSlide, Math.max(0, idx));
+        if (ok) showToast('Figma SVG Copied — Paste in Figma');
+        return;
+      }
+
       setExportState('exporting');
       try {
-        const targetSlides = scope === 'deck' ? slides : [activeSlide];
+        const targetSlides = format === 'pptx-deck' ? slides : [activeSlide];
         const slug =
-          scope === 'deck'
+          format === 'pptx-deck'
             ? `modula-deck-${slides.length}-slides.pptx`
             : `modula-${activeSlide.canvasMode}-${activeSlide.archetype}.pptx`;
         await exportSlidesToPptx(targetSlides, slug);
@@ -685,10 +909,10 @@ export default function App() {
         setExportState('idle');
       }
     },
-    [activeSlide, slides]
+    [activeSlide, slides, showToast]
   );
 
-  // Keyboard shortcuts: Space to generate new layout, Cmd/Ctrl+Z undo, Cmd/Ctrl+Shift+Z redo
+  // Keyboard shortcuts: Space to generate new layout (in Studio), Cmd/Ctrl+Z undo, Cmd/Ctrl+Shift+Z redo
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -701,7 +925,13 @@ export default function App() {
       ) {
         return;
       }
-      if (e.code === 'Space' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (
+        workspaceTab === 'studio' &&
+        e.code === 'Space' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey
+      ) {
         e.preventDefault();
         if (viewMode === 'explore') {
           refreshExploreWall();
@@ -718,398 +948,564 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRedo, handleUndo, regenerateActiveSlide, refreshExploreWall, viewMode]);
+  }, [handleRedo, handleUndo, regenerateActiveSlide, refreshExploreWall, viewMode, workspaceTab]);
 
   const activeSlideIndex = slides.findIndex((s) => s.id === activeSlide.id);
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#F4F5F7] text-[#111315]">
-      {/* TOP BAR CONTRACT: 3 clean zones separated by gap-8 */}
-      <header className="h-14 shrink-0 bg-white border-b border-[#E4E6EB] px-6 flex items-center justify-between gap-8 z-30">
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-canvas text-fg">
+      {/* TOP BAR CONTRACT: Strictly 3 clean zones separated by gap-8 */}
+      <header className="h-14 shrink-0 bg-bg border-b border-border px-6 flex items-center justify-between gap-8 z-30">
         {/* Zone 1: Single text element Brand Wordmark */}
-        <span className="font-studio-display text-[17px] font-bold tracking-tight text-[#111315] whitespace-nowrap shrink-0">
+        <span className="font-studio-display text-[17px] font-bold tracking-tight text-fg whitespace-nowrap shrink-0">
           Modula
         </span>
 
-        {/* Zone 2: Clean single-line canvas mode navigation */}
+        {/* Zone 2: Clean single-line 3-workspace navigation */}
         <nav className="flex items-center gap-7 text-[13.5px] font-medium">
           {(
             [
-              { id: 'presentation', label: 'Presentation' },
-              { id: 'landing', label: 'Landing Hero' },
-              { id: 'brand', label: 'Brand Guidelines' },
-            ] as { id: CanvasMode; label: string }[]
-          ).map((mode) => {
-            const active = activeSlide.canvasMode === mode.id;
+              { id: 'library', label: 'Pattern Library' },
+              { id: 'studio', label: 'Studio Canvas' },
+              { id: 'compiler', label: 'AI Compiler' },
+            ] as { id: WorkspaceTab; label: string }[]
+          ).map((tab) => {
+            const active = workspaceTab === tab.id;
             return (
               <button
-                key={mode.id}
+                key={tab.id}
                 type="button"
-                onClick={() => {
-                  if (activeSlide.canvasMode !== mode.id) {
-                    regenerateActiveSlide({ canvasMode: mode.id });
-                  }
-                }}
+                onClick={() => setWorkspaceTab(tab.id)}
                 className={`h-14 flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'border-[#111315] text-[#111315]'
-                    : 'border-transparent text-[#6B7280] hover:text-[#111315]'
+                    ? 'border-fg text-fg'
+                    : 'border-transparent text-fg-muted hover:text-fg'
                 }`}
               >
-                {mode.label}
+                {tab.label}
               </button>
             );
           })}
         </nav>
 
-        {/* Zone 3: Primary CTA — Export Canva-Ready PPTX */}
-        <div className="relative shrink-0" ref={exportMenuRef}>
-          <div className="flex items-center">
+        {/* Zone 3: UI Token Appearance Popover + Multi-Format Export CTA */}
+        <div className="flex items-center gap-2 shrink-0" ref={exportMenuRef}>
+          {exportToast && (
+            <span className="hidden lg:inline text-[12px] font-medium text-success mr-1 whitespace-nowrap">
+              {exportToast}
+            </span>
+          )}
+
+          {/* UI Stacks-inspired Appearance Token Controls */}
+          <div className="relative">
             <button
               type="button"
-              disabled={exportState === 'exporting'}
-              onClick={() => handleExport('deck')}
-              className="h-9 px-4 bg-[#111315] hover:bg-[#23272E] text-white text-[12.5px] font-medium rounded-l-md flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+              onClick={() => setAppearanceOpen((v) => !v)}
+              title="Interface Appearance (Theme, Look & Accent Tokens)"
+              aria-label="Interface Appearance"
+              className="h-9 w-9 rounded-md border border-border bg-surface hover:border-fg text-fg-muted hover:text-fg flex items-center justify-center transition-colors"
             >
-              {exportState === 'done' ? (
-                <Check className="w-3.5 h-3.5" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {exportState === 'exporting'
-                  ? 'Building PPTX...'
-                  : exportState === 'done'
-                  ? 'PPTX Downloaded'
-                  : 'Export PPTX'}
-              </span>
+              <SlidersHorizontal className="w-4 h-4" />
             </button>
-            <button
-              type="button"
-              onClick={() => setExportMenuOpen((v) => !v)}
-              aria-label="Export options"
-              className="h-9 px-2 bg-[#111315] hover:bg-[#23272E] text-white border-l border-white/15 rounded-r-md flex items-center justify-center transition-colors"
-            >
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
+
+            {appearanceOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setAppearanceOpen(false)}
+                />
+                <div className="absolute right-0 mt-1.5 w-60 bg-raised border border-border rounded-lg shadow-xl p-3.5 z-50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-semibold text-fg">Interface Tokens</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAppearance((a) => ({
+                          ...a,
+                          theme: a.theme === 'dark' ? 'light' : 'dark',
+                        }))
+                      }
+                      className="h-7 px-2 rounded border border-border bg-subtle text-fg text-[11.5px] font-medium flex items-center gap-1.5"
+                    >
+                      {appearance.theme === 'dark' ? (
+                        <Sun className="w-3.5 h-3.5" />
+                      ) : (
+                        <Moon className="w-3.5 h-3.5" />
+                      )}
+                      <span>{appearance.theme === 'dark' ? 'Light' : 'Dark'}</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-medium text-fg-subtle">
+                      Surface Look
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 p-0.5 bg-subtle rounded-md border border-border">
+                      {(['standard', 'studio'] as UiLookMode[]).map((look) => (
+                        <button
+                          key={look}
+                          type="button"
+                          onClick={() => setAppearance((a) => ({ ...a, look }))}
+                          className={`h-7 text-[11.5px] font-medium rounded capitalize transition-colors ${
+                            appearance.look === look
+                              ? 'bg-surface text-fg shadow-xs'
+                              : 'text-fg-muted hover:text-fg'
+                          }`}
+                        >
+                          {look}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-[11px] font-medium text-fg-subtle">
+                      Accent Token
+                    </span>
+                    <div className="flex items-center justify-between gap-1.5">
+                      {ACCENT_SWATCHES.map((sw) => (
+                        <button
+                          key={sw.id}
+                          type="button"
+                          title={sw.label}
+                          onClick={() => setAppearance((a) => ({ ...a, accent: sw.id }))}
+                          className={`w-7 h-7 rounded-md flex items-center justify-center border transition-colors ${
+                            appearance.accent === sw.id
+                              ? 'border-fg bg-subtle'
+                              : 'border-border hover:border-border-strong'
+                          }`}
+                        >
+                          <span
+                            className="w-3.5 h-3.5 rounded-full"
+                            style={{ backgroundColor: sw.dot }}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
-          {exportMenuOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-40"
-                onClick={() => setExportMenuOpen(false)}
-              />
-              <div className="absolute right-0 mt-1.5 w-60 bg-white border border-[#D8DCE3] rounded-md shadow-lg py-1 z-50">
-                <button
-                  type="button"
-                  onClick={() => handleExport('deck')}
-                  className="w-full px-3.5 py-2 text-left hover:bg-[#F4F5F7] transition-colors"
-                >
-                  <div className="text-[12.5px] font-medium text-[#111315]">
-                    Export Full Deck ({slides.length} {slides.length === 1 ? 'Slide' : 'Slides'})
-                  </div>
-                  <div className="text-[11px] text-[#6B7280]">
-                    Canva-ready 13.333 × 7.5 in editable shapes
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExport('current')}
-                  className="w-full px-3.5 py-2 text-left hover:bg-[#F4F5F7] transition-colors border-t border-[#ECEEF2]"
-                >
-                  <div className="text-[12.5px] font-medium text-[#111315]">
-                    Export Current Slide Only
-                  </div>
-                  <div className="text-[11px] text-[#6B7280]">
-                    Slide {String(activeSlideIndex + 1).padStart(2, '0')} · {activeSlide.name}
-                  </div>
-                </button>
-              </div>
-            </>
-          )}
+          {/* Primary Split Export Button: PPTX · Local HTML · Figma SVG */}
+          <div className="relative">
+            <div className="flex items-center">
+              <button
+                type="button"
+                disabled={exportState === 'exporting'}
+                onClick={() => handleExport('pptx-deck')}
+                className="h-9 px-4 bg-inverse hover:opacity-90 text-inverse-fg text-[12.5px] font-medium rounded-l-md flex items-center gap-2 transition-opacity whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                {exportState === 'done' ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {exportState === 'exporting'
+                    ? 'Building PPTX...'
+                    : exportState === 'done'
+                    ? 'PPTX Downloaded'
+                    : 'Export Deck'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setExportMenuOpen((v) => !v)}
+                aria-label="Export formats"
+                className="h-9 px-2 bg-inverse hover:opacity-90 text-inverse-fg border-l border-inverse-fg/15 rounded-r-md flex items-center justify-center transition-opacity"
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {exportMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setExportMenuOpen(false)}
+                />
+                <div className="absolute right-0 mt-1.5 w-72 bg-raised border border-border rounded-lg shadow-xl py-1 z-50">
+                  <button
+                    type="button"
+                    onClick={() => handleExport('pptx-deck')}
+                    className="w-full px-3.5 py-2.5 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
+                  >
+                    <Download className="w-4 h-4 text-fg mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-[12.5px] font-medium text-fg">
+                        Editable PPTX ({slides.length}{' '}
+                        {slides.length === 1 ? 'Slide' : 'Slides'})
+                      </div>
+                      <div className="text-[11px] text-fg-subtle">
+                        Canva, PowerPoint &amp; Google Slides · 13.333 × 7.5 in
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExport('html-deck')}
+                    className="w-full px-3.5 py-2.5 text-left hover:bg-subtle transition-colors border-t border-border flex items-start gap-2.5"
+                  >
+                    <Globe className="w-4 h-4 text-fg mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-[12.5px] font-medium text-fg">
+                        Local Web Presentation (.html)
+                      </div>
+                      <div className="text-[11px] text-fg-subtle">
+                        Offline 16:9 browser deck · Arrow keys &amp; Fullscreen
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExport('copy-svg')}
+                    className="w-full px-3.5 py-2.5 text-left hover:bg-subtle transition-colors border-t border-border flex items-start gap-2.5"
+                  >
+                    <Copy className="w-4 h-4 text-fg mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-[12.5px] font-medium text-fg">
+                        Copy Slide {String(activeSlideIndex + 1).padStart(2, '0')} for Figma
+                      </div>
+                      <div className="text-[11px] text-fg-subtle">
+                        Clean 1920 × 1080 SVG · Paste straight into Figma
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExport('figma-svg')}
+                    className="w-full px-3.5 py-2.5 text-left hover:bg-subtle transition-colors border-t border-border flex items-start gap-2.5"
+                  >
+                    <FileCode2 className="w-4 h-4 text-fg mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-[12.5px] font-medium text-fg">
+                        Download Figma Vector (.svg)
+                      </div>
+                      <div className="text-[11px] text-fg-subtle">
+                        Slide {String(activeSlideIndex + 1).padStart(2, '0')} · {activeSlide.name}
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExport('pptx-current')}
+                    className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors border-t border-border"
+                  >
+                    <div className="text-[12px] font-medium text-fg-muted">
+                      Export Current Slide Only (.pptx)
+                    </div>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* MAIN STUDIO BODY */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* LEFT CONTROL PANEL */}
-        <ControlPanel
-          canvasMode={activeSlide.canvasMode}
-          archetype={activeSlide.archetype}
-          structure={activeSlide.structure}
-          proportionSystem={activeSlide.proportionSystem}
-          bentoCount={activeSlide.bentoCount}
-          bentoHeader={activeSlide.bentoHeader}
-          focalPreference={activeSlide.focalPreference}
-          contextSpec={activeSlide.contextSpec || createDefaultContextSpec()}
-          dna={activeSlide.dna}
-          locks={locks}
-          canOverrideDNA={slides.length > 1}
-          overrideDNA={activeSlide.overrideDNA}
-          onChangeArchetype={(a) => regenerateActiveSlide({ archetype: a })}
-          onChangeStructure={(s) => regenerateActiveSlide({ structure: s })}
-          onChangeProportion={(p) => regenerateActiveSlide({ proportionSystem: p })}
-          onChangeBentoCount={(n) => regenerateActiveSlide({ bentoCount: n })}
-          onChangeBentoHeader={(h) => regenerateActiveSlide({ bentoHeader: h })}
-          onChangeFocal={(f) => regenerateActiveSlide({ focalPreference: f })}
-          onChangeContextSpec={handleChangeContextSpec}
-          onChangeDNA={handleChangeDNA}
-          onShuffleColors={handleShuffleColors}
-          onToggleLock={(k) => setLocks((prev) => ({ ...prev, [k]: !prev[k] }))}
-          onToggleOverrideDNA={handleToggleOverrideDNA}
+      {/* WORKSPACE 1: CURATED EDITORIAL PATTERN LIBRARY (BoardUI / UI Stacks style) */}
+      {workspaceTab === 'library' && (
+        <PatternLibrary
+          deckDNA={deckDNA}
+          onChangeDeckStyle={handleChangeGlobalStyle}
+          onUsePattern={handleUsePatternFromLibrary}
+          onRemixPattern={handleRemixPattern}
+          onAddPatternToDeck={handleAddPatternToDeck}
         />
+      )}
 
-        {/* CENTER LIVE 16:9 VIEWPORT + BOTTOM FILMSTRIP */}
-        <main className="flex-1 flex flex-col min-w-0 min-h-0">
-          {/* STUDIO CANVAS TOOLBAR */}
-          <div className="h-12 shrink-0 bg-white border-b border-[#E4E6EB] px-5 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  if (viewMode === 'explore') {
-                    refreshExploreWall();
-                  } else {
-                    regenerateActiveSlide(undefined, false);
-                  }
-                }}
-                className="h-8 px-3.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[12.5px] font-medium rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>{viewMode === 'explore' ? 'Generate 9 Layouts' : 'Generate Layout'}</span>
-              </button>
+      {/* WORKSPACE 2: STUDIO CANVAS + EXPLORE WALL + DECK FILMSTRIP */}
+      {workspaceTab === 'studio' && (
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          <ControlPanel
+            canvasMode={activeSlide.canvasMode}
+            archetype={activeSlide.archetype}
+            structure={activeSlide.structure}
+            proportionSystem={activeSlide.proportionSystem}
+            bentoCount={activeSlide.bentoCount}
+            bentoHeader={activeSlide.bentoHeader}
+            focalPreference={activeSlide.focalPreference}
+            contextSpec={activeSlide.contextSpec || createDefaultContextSpec()}
+            dna={activeSlide.dna}
+            locks={locks}
+            canOverrideDNA={slides.length > 1}
+            overrideDNA={activeSlide.overrideDNA}
+            onChangeCanvasMode={(m) => regenerateActiveSlide({ canvasMode: m })}
+            onChangeArchetype={(a) => regenerateActiveSlide({ archetype: a })}
+            onChangeStructure={(s) => regenerateActiveSlide({ structure: s })}
+            onChangeProportion={(p) => regenerateActiveSlide({ proportionSystem: p })}
+            onChangeBentoCount={(n) => regenerateActiveSlide({ bentoCount: n })}
+            onChangeBentoHeader={(h) => regenerateActiveSlide({ bentoHeader: h })}
+            onChangeFocal={(f) => regenerateActiveSlide({ focalPreference: f })}
+            onChangeContextSpec={handleChangeContextSpec}
+            onChangeDNA={handleChangeDNA}
+            onShuffleColors={handleShuffleColors}
+            onToggleLock={(k) => setLocks((prev) => ({ ...prev, [k]: !prev[k] }))}
+            onToggleOverrideDNA={handleToggleOverrideDNA}
+          />
 
-              <button
-                type="button"
-                onClick={() => regenerateActiveSlide(undefined, true)}
-                title="Regenerate geometry plus any unlocked attributes (Colors, Fonts, Visual DNA)"
-                className="h-8 px-3 bg-[#F4F5F7] hover:bg-[#E9ECF0] text-[#111315] text-[12.5px] font-medium rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Shuffle className="w-3.5 h-3.5" />
-                <span>Explore Unlocked</span>
-              </button>
-
-              <div className="h-5 w-px bg-[#E4E6EB] mx-1" />
-
-              <button
-                type="button"
-                onClick={handleUndo}
-                disabled={past.length === 0}
-                title="Undo (Ctrl+Z)"
-                className="h-8 w-8 flex items-center justify-center rounded-md text-[#374151] hover:bg-[#F4F5F7] disabled:opacity-35 transition-colors"
-              >
-                <Undo2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={handleRedo}
-                disabled={future.length === 0}
-                title="Redo (Ctrl+Shift+Z)"
-                className="h-8 w-8 flex items-center justify-center rounded-md text-[#374151] hover:bg-[#F4F5F7] disabled:opacity-35 transition-colors"
-              >
-                <Redo2 className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Center View Mode Switcher (Canvas vs Explore Wall) + Quick Locks + Design X-Ray */}
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-0.5 p-0.5 bg-[#F4F5F7] rounded-md">
+          <main className="flex-1 flex flex-col min-w-0 min-h-0">
+            {/* STUDIO CANVAS TOOLBAR */}
+            <div className="h-12 shrink-0 bg-bg border-b border-border px-5 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setViewMode('canvas')}
-                  className={`h-7 px-2.5 text-[12px] font-medium rounded flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                    viewMode === 'canvas'
-                      ? 'bg-white text-[#111315] shadow-xs'
-                      : 'text-[#525866] hover:text-[#111315]'
-                  }`}
+                  onClick={() => {
+                    if (viewMode === 'explore') {
+                      refreshExploreWall();
+                    } else {
+                      regenerateActiveSlide(undefined, false);
+                    }
+                  }}
+                  className="h-8 px-3.5 bg-select hover:opacity-90 text-white text-[12.5px] font-medium rounded-md flex items-center gap-1.5 transition-opacity whitespace-nowrap shrink-0"
                 >
-                  <Square className="w-3 h-3" />
-                  <span>Canvas</span>
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{viewMode === 'explore' ? 'Generate 9 Layouts' : 'Generate Layout'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => regenerateActiveSlide(undefined, true)}
+                  title="Regenerate geometry plus any unlocked attributes (Colors, Fonts, Visual DNA)"
+                  className="h-8 px-3 bg-subtle hover:bg-muted text-fg text-[12.5px] font-medium rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Shuffle className="w-3.5 h-3.5" />
+                  <span>Explore Unlocked</span>
+                </button>
+
+                <div className="h-5 w-px bg-border mx-1" />
+
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={past.length === 0}
+                  title="Undo (Ctrl+Z)"
+                  className="h-8 w-8 flex items-center justify-center rounded-md text-fg-muted hover:text-fg hover:bg-subtle disabled:opacity-35 transition-colors"
+                >
+                  <Undo2 className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => setViewMode('explore')}
-                  className={`h-7 px-2.5 text-[12px] font-medium rounded flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                    viewMode === 'explore'
-                      ? 'bg-[#111315] text-white shadow-xs'
-                      : 'text-[#525866] hover:text-[#111315]'
-                  }`}
+                  onClick={handleRedo}
+                  disabled={future.length === 0}
+                  title="Redo (Ctrl+Shift+Z)"
+                  className="h-8 w-8 flex items-center justify-center rounded-md text-fg-muted hover:text-fg hover:bg-subtle disabled:opacity-35 transition-colors"
                 >
-                  <LayoutGrid className="w-3 h-3" />
-                  <span>Explore Wall</span>
+                  <Redo2 className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="hidden xl:flex items-center gap-1 p-0.5 bg-[#F4F5F7] rounded-md">
-                {(
-                  [
-                    { key: 'colors', label: 'Colors' },
-                    { key: 'fonts', label: 'Fonts' },
-                    { key: 'dna', label: 'DNA' },
-                  ] as { key: keyof LayoutLocks; label: string }[]
-                ).map((item) => {
-                  const locked = locks[item.key];
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() =>
-                        setLocks((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
-                      }
-                      className={`h-7 px-2 text-[11.5px] font-medium rounded flex items-center gap-1 transition-colors whitespace-nowrap ${
-                        locked
-                          ? 'bg-white text-[#111315] shadow-xs'
-                          : 'text-[#6B7280] hover:text-[#111315]'
-                      }`}
-                    >
-                      {locked ? (
-                        <Lock className="w-3 h-3" />
-                      ) : (
-                        <Unlock className="w-3 h-3" />
-                      )}
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {/* View Mode Switcher + Quick Locks + Design X-Ray */}
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-0.5 p-0.5 bg-subtle rounded-md border border-border">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('canvas')}
+                    className={`h-7 px-2.5 text-[12px] font-medium rounded flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      viewMode === 'canvas'
+                        ? 'bg-surface text-fg shadow-xs'
+                        : 'text-fg-muted hover:text-fg'
+                    }`}
+                  >
+                    <Square className="w-3 h-3" />
+                    <span>Canvas</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('explore')}
+                    className={`h-7 px-2.5 text-[12px] font-medium rounded flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      viewMode === 'explore'
+                        ? 'bg-inverse text-inverse-fg shadow-xs'
+                        : 'text-fg-muted hover:text-fg'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3 h-3" />
+                    <span>Explore Wall</span>
+                  </button>
+                </div>
 
-              {viewMode === 'canvas' && (
-                <button
-                  type="button"
-                  onClick={() => setShowXRay((v) => !v)}
-                  className={`h-8 px-3 text-[12px] font-medium rounded-md flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${
-                    showXRay
-                      ? 'bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8]'
-                      : 'bg-white border-[#E2E5EA] text-[#374151] hover:border-[#111315] hover:text-[#111315]'
-                  }`}
-                >
-                  <ScanLine className="w-3.5 h-3.5" />
-                  <span>Design X-Ray</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* LIVE 16:9 CANVAS STAGE OR MULTI-VARIATION EXPLORE WALL */}
-          {viewMode === 'explore' ? (
-            <ExploreWall
-              contextLabel={
-                activeSlide.canvasMode === 'landing'
-                  ? 'Landing Page Hero'
-                  : activeSlide.canvasMode === 'brand'
-                  ? 'Brand Guidelines Sheet'
-                  : ARCHETYPE_META[activeSlide.archetype].label
-              }
-              cards={exploreCards}
-              exploreWorldStyles={exploreWorldStyles}
-              onToggleWorldStyles={(val) => setExploreWorldStyles(val)}
-              onRefreshWall={() => refreshExploreWall()}
-              onLoadMore={loadMoreExploreCards}
-              onUseLayoutOnly={(card) => handleUseExploreCard(card, false)}
-              onApplyWithStyle={(card) => handleUseExploreCard(card, true)}
-              onAddToDeck={handleAddExploreCardToDeck}
-            />
-          ) : (
-            <div className="flex-1 min-h-0 flex flex-col px-6 py-4 gap-2.5 overflow-hidden">
-            {/* Quiet unboxed canvas metadata line */}
-            <div className="flex items-center justify-between text-[12px] text-[#525866] shrink-0">
-              <div className="flex items-center gap-2 min-w-0 truncate">
-                <span className="font-studio-mono font-medium text-[#111315]">
-                  {String(activeSlideIndex + 1).padStart(2, '0')}
-                </span>
-                <span className="font-medium text-[#111315] truncate">{activeSlide.name}</span>
-                <span aria-hidden="true">·</span>
-                <span className="truncate">{activeSlide.variantLabel}</span>
-              </div>
-              <div className="flex items-center gap-2 font-studio-mono text-[11.5px] text-[#6B7280] shrink-0">
-                <span>1920 × 1080</span>
-                <span aria-hidden="true">·</span>
-                <span>16:9</span>
-                <span aria-hidden="true">·</span>
-                <span>Space to generate · Click text to edit</span>
-              </div>
-            </div>
-
-            {/* 16:9 Aspect-Fitted Stage (guaranteed zero clipping on any viewport height) */}
-            <div className="flex-1 min-h-0 w-full">
-              <SlideCanvas
-                slide={activeSlide}
-                showXRay={showXRay}
-                interactive={true}
-                fitContainer={true}
-                selectedElementId={selectedElementId}
-                onSelectElement={setSelectedElementId}
-                onUpdateElementContent={handleUpdateElementContent}
-              />
-            </div>
-
-            {/* Contextual Box Geometry Inspector (shown when a box is clicked) */}
-            {selectedElement && (
-              <div className="shrink-0 flex items-center justify-between gap-4 px-3.5 py-2 bg-white border border-[#E4E6EB] rounded-md text-[12px]">
-                  <div className="flex items-center gap-3 font-studio-mono text-[11.5px] text-[#525866] min-w-0 truncate">
-                    <span className="font-sans font-semibold text-[#111315]">
-                      {selectedElement.hierarchyTag}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {selectedElement.w} × {selectedElement.h}px
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      Ratio {(selectedElement.w / selectedElement.h).toFixed(2)}:1
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      Area {Math.round(((selectedElement.w * selectedElement.h) / (CANVAS_W * CANVAS_H)) * 100)}%
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[11.5px] text-[#6B7280] mr-1">Container Fill:</span>
-                    {(
-                      [
-                        { value: 'surface', label: 'Surface' },
-                        { value: 'surfaceAlt', label: 'Alt' },
-                        { value: 'accent', label: 'Accent' },
-                        { value: 'accentSoft', label: 'Tint' },
-                        { value: 'none', label: 'None' },
-                      ] as { value: ElementFillType; label: string }[]
-                    ).map((opt) => (
+                <div className="hidden xl:flex items-center gap-0.5 p-0.5 bg-subtle rounded-md border border-border">
+                  {(
+                    [
+                      { key: 'colors', label: 'Colors' },
+                      { key: 'fonts', label: 'Fonts' },
+                      { key: 'dna', label: 'DNA' },
+                    ] as { key: keyof LayoutLocks; label: string }[]
+                  ).map((item) => {
+                    const locked = locks[item.key];
+                    return (
                       <button
-                        key={opt.value}
+                        key={item.key}
                         type="button"
-                        onClick={() => handleUpdateElementFill(selectedElement.id, opt.value)}
-                        className={`px-2 py-1 text-[11px] font-medium rounded transition-colors ${
-                          selectedElement.fillType === opt.value
-                            ? 'bg-[#111315] text-white'
-                            : 'bg-[#F4F5F7] text-[#374151] hover:bg-[#E9ECF0]'
+                        onClick={() =>
+                          setLocks((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                        }
+                        className={`h-7 px-2 text-[11.5px] font-medium rounded flex items-center gap-1 transition-colors whitespace-nowrap ${
+                          locked
+                            ? 'bg-surface text-fg shadow-xs'
+                            : 'text-fg-subtle hover:text-fg'
                         }`}
                       >
-                        {opt.label}
+                        {locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                        <span>{item.label}</span>
                       </button>
-                    ))}
+                    );
+                  })}
                 </div>
+
+                {viewMode === 'canvas' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowXRay((v) => !v)}
+                    className={`h-8 px-3 text-[12px] font-medium rounded-md flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${
+                      showXRay
+                        ? 'bg-select-soft border-select text-select-text'
+                        : 'bg-surface border-border text-fg-muted hover:border-fg hover:text-fg'
+                    }`}
+                  >
+                    <ScanLine className="w-3.5 h-3.5" />
+                    <span>Design X-Ray</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {viewMode === 'explore' ? (
+              <ExploreWall
+                contextLabel={
+                  activeSlide.canvasMode === 'landing'
+                    ? 'Landing Page Hero'
+                    : activeSlide.canvasMode === 'brand'
+                    ? 'Brand Guidelines Sheet'
+                    : ARCHETYPE_META[activeSlide.archetype].label
+                }
+                cards={exploreCards}
+                exploreWorldStyles={exploreWorldStyles}
+                onToggleWorldStyles={(val) => setExploreWorldStyles(val)}
+                onRefreshWall={() => refreshExploreWall()}
+                onLoadMore={loadMoreExploreCards}
+                onUseLayoutOnly={(card) => handleUseExploreCard(card, false)}
+                onApplyWithStyle={(card) => handleUseExploreCard(card, true)}
+                onAddToDeck={handleAddExploreCardToDeck}
+              />
+            ) : (
+              <div className="flex-1 min-h-0 flex flex-col px-6 py-4 gap-2.5 overflow-hidden">
+                {/* Quiet unboxed canvas metadata line */}
+                <div className="flex items-center justify-between text-[12px] text-fg-muted shrink-0">
+                  <div className="flex items-center gap-2 min-w-0 truncate">
+                    <span className="font-studio-mono font-medium text-fg">
+                      {String(activeSlideIndex + 1).padStart(2, '0')}
+                    </span>
+                    <span className="font-medium text-fg truncate">{activeSlide.name}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="truncate">{activeSlide.variantLabel}</span>
+                  </div>
+                  <div className="flex items-center gap-2 font-studio-mono text-[11.5px] text-fg-subtle shrink-0">
+                    <span>1920 × 1080</span>
+                    <span aria-hidden="true">·</span>
+                    <span>16:9</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Space to generate · Click text to edit</span>
+                  </div>
+                </div>
+
+                {/* 16:9 Aspect-Fitted Stage */}
+                <div className="flex-1 min-h-0 w-full">
+                  <SlideCanvas
+                    slide={activeSlide}
+                    showXRay={showXRay}
+                    interactive={true}
+                    fitContainer={true}
+                    selectedElementId={selectedElementId}
+                    onSelectElement={setSelectedElementId}
+                    onUpdateElementContent={handleUpdateElementContent}
+                  />
+                </div>
+
+                {/* Contextual Box Geometry Inspector */}
+                {selectedElement && (
+                  <div className="shrink-0 flex items-center justify-between gap-4 px-3.5 py-2 bg-surface border border-border rounded-md text-[12px]">
+                    <div className="flex items-center gap-3 font-studio-mono text-[11.5px] text-fg-muted min-w-0 truncate">
+                      <span className="font-sans font-semibold text-fg">
+                        {selectedElement.hierarchyTag}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {selectedElement.w} × {selectedElement.h}px
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        Ratio {(selectedElement.w / selectedElement.h).toFixed(2)}:1
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        Area{' '}
+                        {Math.round(
+                          ((selectedElement.w * selectedElement.h) / (CANVAS_W * CANVAS_H)) * 100
+                        )}
+                        %
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11.5px] text-fg-subtle mr-1">Container Fill:</span>
+                      {(
+                        [
+                          { value: 'surface', label: 'Surface' },
+                          { value: 'surfaceAlt', label: 'Alt' },
+                          { value: 'accent', label: 'Accent' },
+                          { value: 'accentSoft', label: 'Tint' },
+                          { value: 'none', label: 'None' },
+                        ] as { value: ElementFillType; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => handleUpdateElementFill(selectedElement.id, opt.value)}
+                          className={`px-2 py-1 text-[11px] font-medium rounded transition-colors ${
+                            selectedElement.fillType === opt.value
+                              ? 'bg-inverse text-inverse-fg'
+                              : 'bg-subtle text-fg-muted hover:bg-muted hover:text-fg'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
-          </div>
-          )}
 
-          {/* BOTTOM MULTI-SLIDE DECK FILMSTRIP */}
-          <DeckFilmstrip
-            slides={slides}
-            activeSlideId={activeSlide.id}
-            onSelectSlide={(id) => {
-              setActiveSlideId(id);
-              setSelectedElementId(null);
-            }}
-            onAddSlide={handleAddSlide}
-            onDuplicateSlide={handleDuplicateSlide}
-            onDeleteSlide={handleDeleteSlide}
-            onMoveSlide={handleMoveSlide}
-          />
-        </main>
-      </div>
+            {/* BOTTOM MULTI-SLIDE DECK FILMSTRIP */}
+            <DeckFilmstrip
+              slides={slides}
+              activeSlideId={activeSlide.id}
+              onSelectSlide={(id) => {
+                setActiveSlideId(id);
+                setSelectedElementId(null);
+              }}
+              onAddSlide={handleAddSlide}
+              onDuplicateSlide={handleDuplicateSlide}
+              onDeleteSlide={handleDeleteSlide}
+              onMoveSlide={handleMoveSlide}
+            />
+          </main>
+        </div>
+      )}
+
+      {/* WORKSPACE 3: AI PRESENTATION BRAIN & DECK COMPILER */}
+      {workspaceTab === 'compiler' && (
+        <AiDeckCompiler
+          deckDNA={deckDNA}
+          onApplyCompiledDeck={handleApplyCompiledDeck}
+        />
+      )}
     </div>
   );
 }
