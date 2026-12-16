@@ -9,6 +9,8 @@ import {
   ArrowUpRight,
   Sparkles,
   AlertCircle,
+  Printer,
+  Layers,
 } from 'lucide-react';
 import { AestheticStyle, GeneratedSlide, VisualDNA } from '../types/layout';
 import {
@@ -20,8 +22,10 @@ import {
 import { WORLD_STYLE_PRESETS } from '../engine/colorEngine';
 import { exportSlidesToPptx } from '../engine/pptxExporter';
 import {
-  copySlideSvgToClipboard,
+  copyDeckSvgToClipboard,
+  exportDeckToFigmaSvg,
   exportSlidesToHtmlDeck,
+  exportSlidesToPdfPrint,
 } from '../engine/webAndFigmaExporter';
 import { SlideCanvas } from './SlideCanvas';
 
@@ -119,13 +123,27 @@ export const AiDeckCompiler: React.FC<AiDeckCompilerProps> = ({
     setTimeout(() => setExportStatus(null), 1800);
   };
 
-  const handleCopyFirstSvg = async () => {
+  const handleCopyDeckFigmaSvg = async () => {
     if (!compiledDeck || compiledDeck.slides.length === 0) return;
-    const ok = await copySlideSvgToClipboard(compiledDeck.slides[0], 0);
+    const ok = await copyDeckSvgToClipboard(compiledDeck.slides);
     if (ok) {
-      setExportStatus('Slide 01 SVG Copied for Figma');
-      setTimeout(() => setExportStatus(null), 1800);
+      setExportStatus(`All ${compiledDeck.slides.length} Slides Copied — Paste in Figma`);
+      setTimeout(() => setExportStatus(null), 2200);
     }
+  };
+
+  const handleDownloadDeckSvg = () => {
+    if (!compiledDeck) return;
+    exportDeckToFigmaSvg(compiledDeck.slides);
+    setExportStatus('Figma Deck SVG Downloaded');
+    setTimeout(() => setExportStatus(null), 1800);
+  };
+
+  const handleExportPdf = () => {
+    if (!compiledDeck) return;
+    exportSlidesToPdfPrint(compiledDeck.slides, compiledDeck.title);
+    setExportStatus('Print-to-PDF Ready');
+    setTimeout(() => setExportStatus(null), 1800);
   };
 
   return (
@@ -379,20 +397,38 @@ export const AiDeckCompiler: React.FC<AiDeckCompilerProps> = ({
 
                 <button
                   type="button"
+                  onClick={handleCopyDeckFigmaSvg}
+                  className="h-8 px-3 bg-surface border border-border hover:border-fg text-fg text-[12px] font-medium rounded-md flex items-center gap-1.5 transition-colors"
+                >
+                  <Layers className="w-3.5 h-3.5 text-select" />
+                  <span>Copy All for Figma</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadDeckSvg}
+                  className="h-8 px-3 bg-surface border border-border hover:border-fg text-fg text-[12px] font-medium rounded-md flex items-center gap-1.5 transition-colors"
+                >
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  <span>Deck .svg</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportPdf}
+                  className="h-8 px-3 bg-surface border border-border hover:border-fg text-fg text-[12px] font-medium rounded-md flex items-center gap-1.5 transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>PDF</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleExportHtml}
                   className="h-8 px-3 bg-surface border border-border hover:border-fg text-fg text-[12px] font-medium rounded-md flex items-center gap-1.5 transition-colors"
                 >
                   <Globe className="w-3.5 h-3.5" />
                   <span>Local Web (.html)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCopyFirstSvg}
-                  className="h-8 px-3 bg-surface border border-border hover:border-fg text-fg text-[12px] font-medium rounded-md flex items-center gap-1.5 transition-colors"
-                >
-                  <FileCode2 className="w-3.5 h-3.5" />
-                  <span>Copy Figma SVG</span>
                 </button>
               </div>
             </div>

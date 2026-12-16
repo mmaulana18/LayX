@@ -18,6 +18,10 @@ import {
   Globe,
   FileCode2,
   Copy,
+  Image as ImageIcon,
+  Printer,
+  FileJson,
+  Layers,
 } from 'lucide-react';
 import {
   AestheticStyle,
@@ -53,9 +57,14 @@ import {
 import { PatternSpec } from './engine/patternRegistry';
 import { exportSlidesToPptx } from './engine/pptxExporter';
 import {
+  copyDeckSvgToClipboard,
   copySlideSvgToClipboard,
+  exportDeckToFigmaSvg,
+  exportDeckToJson,
   exportSlidesToHtmlDeck,
+  exportSlidesToPdfPrint,
   exportSlideToFigmaSvg,
+  exportSlideToPng,
 } from './engine/webAndFigmaExporter';
 import { CANVAS_H, CANVAS_W } from './engine/mathUtils';
 import { SlideCanvas } from './components/SlideCanvas';
@@ -875,22 +884,59 @@ export default function App() {
   );
 
   const handleExport = useCallback(
-    async (format: 'pptx-deck' | 'pptx-current' | 'html-deck' | 'figma-svg' | 'copy-svg') => {
+    async (
+      format:
+        | 'pptx-deck'
+        | 'pptx-current'
+        | 'html-deck'
+        | 'pdf-deck'
+        | 'png-current'
+        | 'figma-svg'
+        | 'figma-svg-deck'
+        | 'copy-svg'
+        | 'copy-svg-deck'
+        | 'json-deck'
+    ) => {
       setExportMenuOpen(false);
-      const idx = slides.findIndex((s) => s.id === activeSlide.id);
+      const idx = Math.max(0, slides.findIndex((s) => s.id === activeSlide.id));
       if (format === 'html-deck') {
         exportSlidesToHtmlDeck(slides, activeSlide.name || 'Modula Deck');
         showToast('Local Web Deck (.html) Downloaded');
         return;
       }
+      if (format === 'pdf-deck') {
+        exportSlidesToPdfPrint(slides, activeSlide.name || 'Modula Deck');
+        showToast('Print-to-PDF Ready (16:9 Vector)');
+        return;
+      }
+      if (format === 'png-current') {
+        const ok = await exportSlideToPng(activeSlide, idx);
+        if (ok) showToast('High-Res PNG (1920×1080) Downloaded');
+        return;
+      }
       if (format === 'figma-svg') {
-        exportSlideToFigmaSvg(activeSlide, Math.max(0, idx));
-        showToast('Figma Vector (.svg) Downloaded');
+        exportSlideToFigmaSvg(activeSlide, idx);
+        showToast('Editable Figma SVG Downloaded');
+        return;
+      }
+      if (format === 'figma-svg-deck') {
+        exportDeckToFigmaSvg(slides);
+        showToast(`Figma Deck SVG (${slides.length} Slides) Downloaded`);
         return;
       }
       if (format === 'copy-svg') {
-        const ok = await copySlideSvgToClipboard(activeSlide, Math.max(0, idx));
-        if (ok) showToast('Figma SVG Copied — Paste in Figma');
+        const ok = await copySlideSvgToClipboard(activeSlide, idx);
+        if (ok) showToast('Slide SVG Copied — Cmd/Ctrl+V in Figma');
+        return;
+      }
+      if (format === 'copy-svg-deck') {
+        const ok = await copyDeckSvgToClipboard(slides);
+        if (ok) showToast(`All ${slides.length} Slides SVG Copied — Paste in Figma`);
+        return;
+      }
+      if (format === 'json-deck') {
+        exportDeckToJson(slides, deckDNA, activeSlide.name || 'Modula Deck');
+        showToast('Modula Deck JSON Exported');
         return;
       }
 
@@ -909,7 +955,7 @@ export default function App() {
         setExportState('idle');
       }
     },
-    [activeSlide, slides, showToast]
+    [activeSlide, deckDNA, slides, showToast]
   );
 
   // Keyboard shortcuts: Space to generate new layout (in Studio), Cmd/Ctrl+Z undo, Cmd/Ctrl+Shift+Z redo
@@ -1126,11 +1172,89 @@ export default function App() {
                   className="fixed inset-0 z-40"
                   onClick={() => setExportMenuOpen(false)}
                 />
-                <div className="absolute right-0 mt-1.5 w-72 bg-raised border border-border rounded-lg shadow-xl py-1 z-50">
+                <div className="absolute right-0 mt-1.5 w-80 max-h-[82vh] overflow-y-auto bg-raised border border-border rounded-lg shadow-xl py-1.5 z-50">
+                  {/* GROUP 1: FIGMA & VECTOR DESIGN */}
+                  <div className="px-3.5 pt-1 pb-1 font-studio-mono text-[10px] font-semibold tracking-wider text-fg-subtle uppercase">
+                    Figma &amp; Editable Vector
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExport('copy-svg')}
+                    className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
+                  >
+                    <Copy className="w-4 h-4 text-select mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-[12.5px] font-medium text-fg">
+                        Copy Slide {String(activeSlideIndex + 1).padStart(2, '0')} SVG for Figma
+                      </div>
+                      <div className="text-[11px] text-fg-subtle">
+                        Paste (Cmd/Ctrl+V) directly into Figma as editable layers
+                      </div>
+                    </div>
+                  </button>
+
+                  {slides.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleExport('copy-svg-deck')}
+                      className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
+                    >
+                      <Layers className="w-4 h-4 text-select mt-0.5 shrink-0" />
+                      <div>
+                        <div className="text-[12.5px] font-medium text-fg">
+                          Copy All {slides.length} Slides for Figma
+                        </div>
+                        <div className="text-[11px] text-fg-subtle">
+                          Multi-frame 1920×1080 artboard sheet · 1-paste into Figma
+                        </div>
+                      </div>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleExport('figma-svg')}
+                    className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
+                  >
+                    <FileCode2 className="w-4 h-4 text-fg-muted mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-[12.5px] font-medium text-fg">
+                        Download Editable SVG (.svg)
+                      </div>
+                      <div className="text-[11px] text-fg-subtle">
+                        Figma, Illustrator &amp; Sketch · Slide {String(activeSlideIndex + 1).padStart(2, '0')}
+                      </div>
+                    </div>
+                  </button>
+
+                  {slides.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleExport('figma-svg-deck')}
+                      className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
+                    >
+                      <FileCode2 className="w-4 h-4 text-fg-muted mt-0.5 shrink-0" />
+                      <div>
+                        <div className="text-[12.5px] font-medium text-fg">
+                          Download Full Deck Sheet (.svg)
+                        </div>
+                        <div className="text-[11px] text-fg-subtle">
+                          All {slides.length} slides arranged in one Figma-ready SVG
+                        </div>
+                      </div>
+                    </button>
+                  )}
+
+                  {/* GROUP 2: SLIDE SOFTWARE */}
+                  <div className="mt-1 pt-2 px-3.5 pb-1 border-t border-border font-studio-mono text-[10px] font-semibold tracking-wider text-fg-subtle uppercase">
+                    PowerPoint, Canva &amp; Google Slides
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => handleExport('pptx-deck')}
-                    className="w-full px-3.5 py-2.5 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
+                    className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
                   >
                     <Download className="w-4 h-4 text-fg mt-0.5 shrink-0" />
                     <div>
@@ -1139,7 +1263,56 @@ export default function App() {
                         {slides.length === 1 ? 'Slide' : 'Slides'})
                       </div>
                       <div className="text-[11px] text-fg-subtle">
-                        Canva, PowerPoint &amp; Google Slides · 13.333 × 7.5 in
+                        Native editable shapes · Canva, PowerPoint, Slides, Keynote
+                      </div>
+                    </div>
+                  </button>
+
+                  {slides.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleExport('pptx-current')}
+                      className="w-full px-3.5 py-1.5 text-left hover:bg-subtle transition-colors pl-10"
+                    >
+                      <div className="text-[12px] font-medium text-fg-muted">
+                        Current Slide Only (.pptx)
+                      </div>
+                    </button>
+                  )}
+
+                  {/* GROUP 3: IMAGE, PRINT & WEB */}
+                  <div className="mt-1 pt-2 px-3.5 pb-1 border-t border-border font-studio-mono text-[10px] font-semibold tracking-wider text-fg-subtle uppercase">
+                    Image, Print &amp; Web
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExport('png-current')}
+                    className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
+                  >
+                    <ImageIcon className="w-4 h-4 text-fg-muted mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-[12.5px] font-medium text-fg">
+                        High-Res Slide Image (.png)
+                      </div>
+                      <div className="text-[11px] text-fg-subtle">
+                        1920 × 1080 crisp PNG · Notion, LinkedIn, Slack, Keynote
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExport('pdf-deck')}
+                    className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
+                  >
+                    <Printer className="w-4 h-4 text-fg-muted mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-[12.5px] font-medium text-fg">
+                        Print-Ready Vector PDF (.pdf)
+                      </div>
+                      <div className="text-[11px] text-fg-subtle">
+                        Exact 16:9 vector pages · Zero margins or browser headers
                       </div>
                     </div>
                   </button>
@@ -1147,58 +1320,32 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleExport('html-deck')}
-                    className="w-full px-3.5 py-2.5 text-left hover:bg-subtle transition-colors border-t border-border flex items-start gap-2.5"
+                    className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
                   >
-                    <Globe className="w-4 h-4 text-fg mt-0.5 shrink-0" />
+                    <Globe className="w-4 h-4 text-fg-muted mt-0.5 shrink-0" />
                     <div>
                       <div className="text-[12.5px] font-medium text-fg">
-                        Local Web Presentation (.html)
+                        Offline Local Web Deck (.html)
                       </div>
                       <div className="text-[11px] text-fg-subtle">
-                        Offline 16:9 browser deck · Arrow keys &amp; Fullscreen
+                        Standalone browser presentation · Arrow keys &amp; Fullscreen
                       </div>
                     </div>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => handleExport('copy-svg')}
-                    className="w-full px-3.5 py-2.5 text-left hover:bg-subtle transition-colors border-t border-border flex items-start gap-2.5"
+                    onClick={() => handleExport('json-deck')}
+                    className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors flex items-start gap-2.5"
                   >
-                    <Copy className="w-4 h-4 text-fg mt-0.5 shrink-0" />
+                    <FileJson className="w-4 h-4 text-fg-muted mt-0.5 shrink-0" />
                     <div>
                       <div className="text-[12.5px] font-medium text-fg">
-                        Copy Slide {String(activeSlideIndex + 1).padStart(2, '0')} for Figma
+                        Modula Deck Schema (.json)
                       </div>
                       <div className="text-[11px] text-fg-subtle">
-                        Clean 1920 × 1080 SVG · Paste straight into Figma
+                        Portable backup &amp; AI-editable slide matrix data
                       </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleExport('figma-svg')}
-                    className="w-full px-3.5 py-2.5 text-left hover:bg-subtle transition-colors border-t border-border flex items-start gap-2.5"
-                  >
-                    <FileCode2 className="w-4 h-4 text-fg mt-0.5 shrink-0" />
-                    <div>
-                      <div className="text-[12.5px] font-medium text-fg">
-                        Download Figma Vector (.svg)
-                      </div>
-                      <div className="text-[11px] text-fg-subtle">
-                        Slide {String(activeSlideIndex + 1).padStart(2, '0')} · {activeSlide.name}
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleExport('pptx-current')}
-                    className="w-full px-3.5 py-2 text-left hover:bg-subtle transition-colors border-t border-border"
-                  >
-                    <div className="text-[12px] font-medium text-fg-muted">
-                      Export Current Slide Only (.pptx)
                     </div>
                   </button>
                 </div>
@@ -1359,18 +1506,30 @@ export default function App() {
                 </div>
 
                 {viewMode === 'canvas' && (
-                  <button
-                    type="button"
-                    onClick={() => setShowXRay((v) => !v)}
-                    className={`h-8 px-3 text-[12px] font-medium rounded-md flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${
-                      showXRay
-                        ? 'bg-select-soft border-select text-select-text'
-                        : 'bg-surface border-border text-fg-muted hover:border-fg hover:text-fg'
-                    }`}
-                  >
-                    <ScanLine className="w-3.5 h-3.5" />
-                    <span>Design X-Ray</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleExport('copy-svg')}
+                      title="Copy editable 1920×1080 SVG — Cmd/Ctrl+V straight into Figma or Figma Slides"
+                      className="h-8 px-3 text-[12px] font-medium rounded-md flex items-center gap-1.5 border bg-surface border-border text-fg hover:border-fg transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Figma SVG</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowXRay((v) => !v)}
+                      className={`h-8 px-3 text-[12px] font-medium rounded-md flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${
+                        showXRay
+                          ? 'bg-select-soft border-select text-select-text'
+                          : 'bg-surface border-border text-fg-muted hover:border-fg hover:text-fg'
+                      }`}
+                    >
+                      <ScanLine className="w-3.5 h-3.5" />
+                      <span>Design X-Ray</span>
+                    </button>
+                  </>
                 )}
               </div>
             </div>

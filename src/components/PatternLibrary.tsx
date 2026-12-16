@@ -10,6 +10,7 @@ import {
   X,
   ScanLine,
   FileCode2,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { AestheticStyle, GeneratedSlide, VisualDNA } from '../types/layout';
 import {
@@ -22,7 +23,11 @@ import {
 } from '../engine/patternRegistry';
 import { buildSinglePatternPrompt } from '../engine/aiBridge';
 import { WORLD_STYLE_PRESETS } from '../engine/colorEngine';
-import { copySlideSvgToClipboard, exportSlideToFigmaSvg } from '../engine/webAndFigmaExporter';
+import {
+  copySlideSvgToClipboard,
+  exportSlideToFigmaSvg,
+  exportSlideToPng,
+} from '../engine/webAndFigmaExporter';
 import { SlideCanvas } from './SlideCanvas';
 
 interface PatternLibraryProps {
@@ -47,6 +52,7 @@ export const PatternLibrary: React.FC<PatternLibraryProps> = ({
   const [inspectorTab, setInspectorTab] = useState<'preview' | 'matrix' | 'ai'>('preview');
   const [inspectorXRay, setInspectorXRay] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedCardSvgId, setCopiedCardSvgId] = useState<string | null>(null);
   const [svgCopied, setSvgCopied] = useState(false);
 
   const filteredPatterns = useMemo(() => {
@@ -97,6 +103,14 @@ export const PatternLibrary: React.FC<PatternLibraryProps> = ({
       setTimeout(() => setCopiedId((prev) => (prev === spec.id ? null : prev)), 1800);
     } catch {
       // Ignore clipboard permission errors
+    }
+  };
+
+  const handleCopyCardSvg = async (specId: string, slide: GeneratedSlide) => {
+    const ok = await copySlideSvgToClipboard(slide, 0);
+    if (ok) {
+      setCopiedCardSvgId(specId);
+      setTimeout(() => setCopiedCardSvgId((prev) => (prev === specId ? null : prev)), 1800);
     }
   };
 
@@ -271,19 +285,35 @@ export const PatternLibrary: React.FC<PatternLibraryProps> = ({
                             {spec.id} · {spec.whitespaceTarget} air
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyPrompt(spec, slide)}
-                          title="Copy Matrix Prompt for Claude / ChatGPT / Cursor"
-                          className="h-7 px-2 rounded border border-border hover:border-fg text-fg-muted hover:text-fg text-[11px] font-medium flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
-                        >
-                          {isCopied ? (
-                            <Check className="w-3 h-3 text-success" />
-                          ) : (
-                            <Code2 className="w-3 h-3" />
-                          )}
-                          <span>{isCopied ? 'Copied' : 'AI Spec'}</span>
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyCardSvg(spec.id, slide)}
+                            title="Copy Editable 1920×1080 SVG — Paste straight into Figma"
+                            className="h-7 px-2 rounded border border-border hover:border-fg text-fg-muted hover:text-fg text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap"
+                          >
+                            {copiedCardSvgId === spec.id ? (
+                              <Check className="w-3 h-3 text-success" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            <span>{copiedCardSvgId === spec.id ? 'Figma SVG' : 'SVG'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleCopyPrompt(spec, slide)}
+                            title="Copy Matrix Prompt for Claude / ChatGPT / Cursor"
+                            className="h-7 px-2 rounded border border-border hover:border-fg text-fg-muted hover:text-fg text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap"
+                          >
+                            {isCopied ? (
+                              <Check className="w-3 h-3 text-success" />
+                            ) : (
+                              <Code2 className="w-3 h-3" />
+                            )}
+                            <span>{isCopied ? 'Copied' : 'AI'}</span>
+                          </button>
+                        </div>
                       </div>
 
                       <p className="text-[12px] text-fg-muted leading-snug line-clamp-2 flex-1">
@@ -436,7 +466,16 @@ export const PatternLibrary: React.FC<PatternLibraryProps> = ({
                         className="h-8 px-3 bg-surface border border-border hover:border-fg text-fg text-[12px] font-medium rounded-md flex items-center gap-1.5 transition-colors"
                       >
                         <FileCode2 className="w-3.5 h-3.5" />
-                        <span>Download .svg</span>
+                        <span>.svg</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => exportSlideToPng(inspectedItem.slide, 0)}
+                        className="h-8 px-3 bg-surface border border-border hover:border-fg text-fg text-[12px] font-medium rounded-md flex items-center gap-1.5 transition-colors"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        <span>.png</span>
                       </button>
 
                       <button

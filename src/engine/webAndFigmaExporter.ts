@@ -1,12 +1,14 @@
 import {
   GeneratedSlide,
+  GeometricIconKind,
   LayoutElement,
   PaletteTokens,
+  VisualDNA,
 } from '../types/layout';
 import { CANVAS_H, CANVAS_W } from './mathUtils';
 
 function escXml(str: string): string {
-  return str
+  return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -14,11 +16,20 @@ function escXml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function wrapTextLines(text: string, maxWidthPx: number, fontSize: number, maxLines = 4): string[] {
+function cleanLayerName(name: string): string {
+  return escXml(name.replace(/[<>"'&]/g, '').trim() || 'Layer');
+}
+
+function wrapTextLines(
+  text: string,
+  maxWidthPx: number,
+  fontSize: number,
+  maxLines = 4
+): string[] {
   if (!text) return [];
   const avgCharW = fontSize * 0.54;
   const maxChars = Math.max(8, Math.floor(maxWidthPx / avgCharW));
-  const words = text.split(/\s+/);
+  const words = text.trim().split(/\s+/);
   const lines: string[] = [];
   let current = '';
 
@@ -38,7 +49,14 @@ function wrapTextLines(text: string, maxWidthPx: number, fontSize: number, maxLi
   return lines;
 }
 
+/**
+ * Figma-native SVG text emitter:
+ * Uses clean unquoted font-family names (Figma maps Google Fonts directly by family name)
+ * and explicit absolute x/y per line (<tspan x="..." y="...">) so Figma imports multi-line
+ * text as cleanly positioned editable text nodes without dy stacking bugs.
+ */
 function svgTextBlock(opts: {
+  id?: string;
   x: number;
   y: number;
   text: string;
@@ -52,21 +70,28 @@ function svgTextBlock(opts: {
   anchor?: 'start' | 'middle' | 'end';
   letterSpacing?: number;
   uppercase?: boolean;
+  opacity?: number;
 }): string {
   const raw = opts.uppercase ? opts.text.toUpperCase() : opts.text;
   const lines = wrapTextLines(raw, opts.maxWidth, opts.fontSize, opts.maxLines ?? 3);
   if (lines.length === 0) return '';
+
   const lh = Math.round(opts.fontSize * (opts.lineHeight ?? 1.24));
+  const baseY = Math.round(opts.y + opts.fontSize * 0.88);
   const anchorAttr = opts.anchor ? ` text-anchor="${opts.anchor}"` : '';
   const lsAttr = opts.letterSpacing ? ` letter-spacing="${opts.letterSpacing}"` : '';
+  const idAttr = opts.id ? ` id="${cleanLayerName(opts.id)}"` : '';
+  const opAttr =
+    opts.opacity !== undefined && opts.opacity < 1 ? ` fill-opacity="${opts.opacity}"` : '';
+
   const tspans = lines
     .map(
       (line, idx) =>
-        `<tspan x="${Math.round(opts.x)}" dy="${idx === 0 ? 0 : lh}">${escXml(line)}</tspan>`
+        `<tspan x="${Math.round(opts.x)}" y="${baseY + idx * lh}">${escXml(line)}</tspan>`
     )
     .join('');
 
-  return `<text x="${Math.round(opts.x)}" y="${Math.round(opts.y + opts.fontSize * 0.85)}" font-family="'${escXml(opts.fontFamily)}', sans-serif" font-size="${opts.fontSize}" font-weight="${opts.fontWeight ?? 400}" fill="${opts.fill}"${anchorAttr}${lsAttr}>${tspans}</text>`;
+  return `<text${idAttr} font-family="${escXml(opts.fontFamily)}" font-size="${opts.fontSize}" font-weight="${opts.fontWeight ?? 400}" fill="${opts.fill}"${opAttr}${anchorAttr}${lsAttr}>${tspans}</text>`;
 }
 
 function resolveColors(fillType: LayoutElement['fillType'], p: PaletteTokens) {
@@ -74,19 +99,122 @@ function resolveColors(fillType: LayoutElement['fillType'], p: PaletteTokens) {
     case 'accent':
       return { bg: p.accent, fg: p.textOnAccent, muted: p.textOnAccent, border: 'none' };
     case 'accentSoft':
-      return { bg: p.accentSoft, fg: p.textOnAccentSoft, muted: p.mutedOnSurface, border: p.border };
+      return {
+        bg: p.accentSoft,
+        fg: p.textOnAccentSoft,
+        muted: p.mutedOnSurface,
+        border: p.border,
+      };
     case 'surface':
       return { bg: p.surface, fg: p.textOnSurface, muted: p.mutedOnSurface, border: p.border };
     case 'surfaceAlt':
-      return { bg: p.surfaceAlt, fg: p.textOnSurface, muted: p.mutedOnSurface, border: p.border };
+      return {
+        bg: p.surfaceAlt,
+        fg: p.textOnSurface,
+        muted: p.mutedOnSurface,
+        border: p.border,
+      };
     case 'media':
-      return { bg: p.surfaceAlt, fg: p.textOnSurface, muted: p.mutedOnSurface, border: p.border };
+      return {
+        bg: p.surfaceAlt,
+        fg: p.textOnSurface,
+        muted: p.mutedOnSurface,
+        border: p.border,
+      };
     default:
       return { bg: 'none', fg: p.textOnBg, muted: p.mutedOnBg, border: 'none' };
   }
 }
 
-function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
+function renderGeometricIconSvg(
+  kind: GeometricIconKind | undefined,
+  x: number,
+  y: number,
+  accent: string
+): string {
+  const cx = Math.round(x + 22);
+  const cy = Math.round(y + 22);
+  switch (kind) {
+    case 'bars':
+      return [
+        `<rect x="${Math.round(x + 11)}" y="${Math.round(y + 24)}" width="5" height="10" rx="1.5" fill="${accent}" />`,
+        `<rect x="${Math.round(x + 19.5)}" y="${Math.round(y + 17)}" width="5" height="17" rx="1.5" fill="${accent}" />`,
+        `<rect x="${Math.round(x + 28)}" y="${Math.round(y + 11)}" width="5" height="23" rx="1.5" fill="${accent}" />`,
+      ].join('');
+    case 'compass':
+      return [
+        `<circle cx="${cx}" cy="${cy}" r="11" stroke="${accent}" stroke-width="2.2" />`,
+        `<path d="M ${cx} ${cy - 7} L ${cx + 4} ${cy} L ${cx} ${cy + 7} L ${cx - 4} ${cy} Z" fill="${accent}" />`,
+      ].join('');
+    case 'layers':
+      return [
+        `<path d="M ${cx} ${cy - 9} L ${cx + 11} ${cy - 3} L ${cx} ${cy + 3} L ${cx - 11} ${cy - 3} Z" stroke="${accent}" stroke-width="2.2" />`,
+        `<path d="M ${cx - 11} ${cy + 3} L ${cx} ${cy + 9} L ${cx + 11} ${cy + 3}" stroke="${accent}" stroke-width="2.2" />`,
+      ].join('');
+    case 'grid':
+      return [
+        `<rect x="${Math.round(x + 12)}" y="${Math.round(y + 12)}" width="8" height="8" rx="1.5" fill="${accent}" />`,
+        `<rect x="${Math.round(x + 24)}" y="${Math.round(y + 12)}" width="8" height="8" rx="1.5" stroke="${accent}" stroke-width="2" />`,
+        `<rect x="${Math.round(x + 12)}" y="${Math.round(y + 24)}" width="8" height="8" rx="1.5" stroke="${accent}" stroke-width="2" />`,
+        `<rect x="${Math.round(x + 24)}" y="${Math.round(y + 24)}" width="8" height="8" rx="1.5" fill="${accent}" />`,
+      ].join('');
+    case 'spark-diamond':
+      return `<path d="M ${cx} ${cy - 11} L ${cx + 4} ${cy - 4} L ${cx + 11} ${cy} L ${cx + 4} ${cy + 4} L ${cx} ${cy + 11} L ${cx - 4} ${cy + 4} L ${cx - 11} ${cy} L ${cx - 4} ${cy - 4} Z" fill="${accent}" />`;
+    case 'rings':
+    default:
+      return [
+        `<circle cx="${cx}" cy="${cy}" r="10" stroke="${accent}" stroke-width="2.2" />`,
+        `<circle cx="${cx}" cy="${cy}" r="4.5" fill="${accent}" />`,
+      ].join('');
+  }
+}
+
+function renderPhoneFrameSvg(
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  palette: PaletteTokens,
+  fg: string,
+  headingFont: string,
+  label?: string
+): string {
+  const parts: string[] = [];
+  parts.push(
+    `<rect id="Device Bezel" x="${Math.round(dx)}" y="${Math.round(dy)}" width="${Math.round(dw)}" height="${Math.round(dh)}" rx="30" fill="${palette.background}" stroke="${fg}" stroke-width="5" />`
+  );
+  parts.push(
+    `<rect id="Device Notch" x="${Math.round(dx + dw * 0.34)}" y="${Math.round(dy + 12)}" width="${Math.round(dw * 0.32)}" height="8" rx="4" fill="${palette.border}" />`
+  );
+  parts.push(
+    `<rect id="Hero Widget" x="${Math.round(dx + 20)}" y="${Math.round(dy + 36)}" width="${Math.round(dw - 40)}" height="${Math.round(dh * 0.34)}" rx="12" fill="${palette.accentSoft}" />`
+  );
+  parts.push(
+    `<rect id="Content Card" x="${Math.round(dx + 20)}" y="${Math.round(dy + 36 + dh * 0.4)}" width="${Math.round(dw - 40)}" height="${Math.round(dh * 0.18)}" rx="10" fill="${palette.surface}" stroke="${palette.border}" stroke-width="1.5" />`
+  );
+  parts.push(
+    `<rect id="Primary Action" x="${Math.round(dx + 20)}" y="${Math.round(dy + 36 + dh * 0.64)}" width="${Math.round((dw - 40) * 0.68)}" height="${Math.round(dh * 0.13)}" rx="10" fill="${palette.accent}" />`
+  );
+  if (label) {
+    parts.push(
+      svgTextBlock({
+        id: 'Device Label',
+        x: dx + 30,
+        y: dy + 50,
+        text: label,
+        fontFamily: headingFont,
+        fontSize: Math.max(15, Math.min(20, Math.round(dw * 0.068))),
+        fontWeight: 600,
+        fill: palette.textOnAccentSoft,
+        maxWidth: dw - 60,
+        maxLines: 2,
+      })
+    );
+  }
+  return parts.join('');
+}
+
+function renderElementSvg(el: LayoutElement, slide: GeneratedSlide, orderIdx: number): string {
   const { palette, cornerRadius, surfaceStyle, headingFont, bodyFont } = slide.dna;
   const { bg, fg, muted, border } = resolveColors(el.fillType, palette);
   const r = Math.min(cornerRadius, Math.round(Math.min(el.w, el.h) / 4));
@@ -96,45 +224,46 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
   const iw = Math.max(40, el.w - pad * 2);
   const ih = Math.max(40, el.h - pad * 2);
   const c = el.content;
+  const layerLabel = `${String(orderIdx + 1).padStart(2, '0')} · ${el.hierarchyTag || el.role}`;
 
   const parts: string[] = [];
-  parts.push(`<g id="${escXml(el.id)}" data-role="${escXml(el.role)}">`);
+  parts.push(`<g id="${cleanLayerName(layerLabel)}">`);
 
-  // Container rect
+  // Container surface rect
   if (bg !== 'none') {
     const strokeAttr =
       surfaceStyle === 'outlined' && border !== 'none'
         ? ` stroke="${border}" stroke-width="1.5"`
         : '';
     parts.push(
-      `<rect x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" fill="${bg}"${strokeAttr} />`
+      `<rect id="Surface" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" fill="${bg}"${strokeAttr} />`
     );
   }
 
-  // Specialized vector roles
+  // Connector Rail
   if (el.role === 'connector-rail') {
     const nodes = c.railNodes || [0.12, 0.37, 0.63, 0.88];
     const active = c.railActiveIndex ?? nodes.length - 1;
     if (c.railOrientation === 'vertical') {
       const cx = Math.round(el.x + el.w / 2);
       parts.push(
-        `<line x1="${cx}" y1="${Math.round(el.y + 12)}" x2="${cx}" y2="${Math.round(el.y + el.h - 12)}" stroke="${palette.border}" stroke-width="3" />`
+        `<line id="Spine Line" x1="${cx}" y1="${Math.round(el.y + 12)}" x2="${cx}" y2="${Math.round(el.y + el.h - 12)}" stroke="${palette.border}" stroke-width="3" />`
       );
       nodes.forEach((n, idx) => {
         const ny = Math.round(el.y + n * el.h);
         parts.push(
-          `<circle cx="${cx}" cy="${ny}" r="${idx === active ? 10 : 7}" fill="${idx === active ? palette.accent : palette.surface}" stroke="${palette.accent}" stroke-width="3" />`
+          `<circle id="Node ${idx + 1}" cx="${cx}" cy="${ny}" r="${idx === active ? 10 : 7}" fill="${idx === active ? palette.accent : palette.surface}" stroke="${palette.accent}" stroke-width="3" />`
         );
       });
     } else {
       const cy = Math.round(el.y + el.h / 2);
       parts.push(
-        `<line x1="${Math.round(el.x + 16)}" y1="${cy}" x2="${Math.round(el.x + el.w - 16)}" y2="${cy}" stroke="${palette.border}" stroke-width="3" />`
+        `<line id="Spine Line" x1="${Math.round(el.x + 16)}" y1="${cy}" x2="${Math.round(el.x + el.w - 16)}" y2="${cy}" stroke="${palette.border}" stroke-width="3" />`
       );
       nodes.forEach((n, idx) => {
         const nx = Math.round(el.x + n * el.w);
         parts.push(
-          `<circle cx="${nx}" cy="${cy}" r="${idx === active ? 10 : 7}" fill="${idx === active ? palette.accent : palette.surface}" stroke="${palette.accent}" stroke-width="3" />`
+          `<circle id="Node ${idx + 1}" cx="${nx}" cy="${cy}" r="${idx === active ? 10 : 7}" fill="${idx === active ? palette.accent : palette.surface}" stroke="${palette.accent}" stroke-width="3" />`
         );
       });
     }
@@ -142,27 +271,31 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
     return parts.join('');
   }
 
+  // Staircase Ascending KPIs
   if (el.role === 'staircase-kpi' && c.staircaseSteps && c.staircaseSteps.length > 0) {
     const steps = c.staircaseSteps;
     const gap = 20;
     const barW = (iw - gap * (steps.length - 1)) / steps.length;
-    const maxBarH = ih - 32;
+    const maxBarH = ih - 24;
     steps.forEach((st, idx) => {
       const bh = Math.max(96, Math.round((st.heightPct / 100) * maxBarH));
       const bx = ix + idx * (barW + gap);
       const by = iy + ih - bh;
       const fill = st.highlighted ? palette.accent : palette.surfaceAlt;
       const txt = st.highlighted ? palette.textOnAccent : palette.textOnSurface;
+      const strokeAttr = st.highlighted ? '' : ` stroke="${palette.border}" stroke-width="1.5"`;
+      parts.push(`<g id="Staircase Step ${idx + 1}">`);
       parts.push(
-        `<rect x="${Math.round(bx)}" y="${Math.round(by)}" width="${Math.round(barW)}" height="${bh}" rx="${Math.min(12, r)}" fill="${fill}" stroke="${st.highlighted ? 'none' : palette.border}" stroke-width="1.5" />`
+        `<rect id="Step Bar" x="${Math.round(bx)}" y="${Math.round(by)}" width="${Math.round(barW)}" height="${bh}" rx="${Math.min(12, r)}" fill="${fill}"${strokeAttr} />`
       );
       parts.push(
         svgTextBlock({
+          id: 'Step Value',
           x: bx + 20,
           y: by + 20,
           text: st.value,
           fontFamily: headingFont,
-          fontSize: Math.min(44, Math.max(28, Math.round(barW * 0.17))),
+          fontSize: Math.min(44, Math.max(26, Math.round(barW * 0.165))),
           fontWeight: 700,
           fill: txt,
           maxWidth: barW - 36,
@@ -171,8 +304,9 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
       );
       parts.push(
         svgTextBlock({
+          id: 'Step Label',
           x: bx + 20,
-          y: by + bh - 56,
+          y: by + bh - (st.sublabel ? 72 : 52),
           text: st.label,
           fontFamily: bodyFont,
           fontSize: 18,
@@ -182,11 +316,29 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
           maxLines: 2,
         })
       );
+      if (st.sublabel) {
+        parts.push(
+          svgTextBlock({
+            id: 'Step Sublabel',
+            x: bx + 20,
+            y: by + bh - 34,
+            text: st.sublabel,
+            fontFamily: bodyFont,
+            fontSize: 14,
+            fill: txt,
+            opacity: 0.8,
+            maxWidth: barW - 36,
+            maxLines: 1,
+          })
+        );
+      }
+      parts.push('</g>');
     });
     parts.push('</g>');
     return parts.join('');
   }
 
+  // Curved Growth Arc
   if (el.role === 'arc-curve' && c.arcMilestones && c.arcMilestones.length > 0) {
     const ms = c.arcMilestones;
     const x0 = ix + 24;
@@ -196,76 +348,199 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
     const qx = ix + iw * 0.52;
     const qy = iy + ih * 0.72;
     parts.push(
-      `<path d="M ${Math.round(x0)} ${Math.round(y0)} Q ${Math.round(qx)} ${Math.round(qy)} ${Math.round(x1)} ${Math.round(y1)}" fill="none" stroke="${palette.accent}" stroke-width="4" stroke-linecap="round" />`
+      `<path id="Growth Arc Curve" d="M ${Math.round(x0)} ${Math.round(y0)} Q ${Math.round(qx)} ${Math.round(qy)} ${Math.round(x1)} ${Math.round(y1)}" stroke="${palette.accent}" stroke-width="4" stroke-linecap="round" />`
     );
     ms.forEach((m, idx) => {
       const t = ms.length === 1 ? 0.5 : idx / (ms.length - 1);
       const px = (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * qx + t * t * x1;
       const py = (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * qy + t * t * y1;
       const isLast = idx === ms.length - 1;
+      const lx = Math.min(ix + iw - 210, Math.max(ix, px - 24));
+      const ly = Math.max(iy, py - 74);
+      parts.push(`<g id="Arc Milestone ${idx + 1}">`);
       parts.push(
-        `<circle cx="${Math.round(px)}" cy="${Math.round(py)}" r="${isLast ? 13 : 9}" fill="${isLast ? palette.accent : palette.surface}" stroke="${palette.accent}" stroke-width="3.5" />`
+        `<circle id="Node" cx="${Math.round(px)}" cy="${Math.round(py)}" r="${isLast ? 13 : 9}" fill="${isLast ? palette.accent : palette.surface}" stroke="${palette.accent}" stroke-width="3.5" />`
       );
       parts.push(
         svgTextBlock({
-          x: Math.min(ix + iw - 190, Math.max(ix, px - 20)),
-          y: Math.max(iy, py - 68),
+          id: 'Milestone Title',
+          x: lx,
+          y: ly,
           text: `${m.index} · ${m.label}`,
           fontFamily: headingFont,
-          fontSize: 20,
+          fontSize: 19,
           fontWeight: 700,
           fill: fg,
-          maxWidth: 210,
-          maxLines: 2,
+          maxWidth: 220,
+          maxLines: 1,
         })
       );
+      if (m.detail) {
+        parts.push(
+          svgTextBlock({
+            id: 'Milestone Detail',
+            x: lx,
+            y: ly + 26,
+            text: m.detail,
+            fontFamily: bodyFont,
+            fontSize: 14,
+            fill: muted,
+            maxWidth: 220,
+            maxLines: 2,
+          })
+        );
+      }
+      parts.push('</g>');
     });
     parts.push('</g>');
     return parts.join('');
   }
 
+  // Device Mockup (phone, dual-phone, laptop)
   if (el.role === 'device-mockup') {
-    const isLaptop = c.deviceVariant === 'laptop';
-    const dw = isLaptop ? Math.min(iw * 0.86, 620) : Math.min(iw * 0.54, 300);
-    const dh = isLaptop ? Math.min(ih * 0.68, 390) : Math.min(ih * 0.84, 540);
-    const dx = el.x + (el.w - dw) / 2;
-    const dy = el.y + (el.h - dh) / 2;
-    parts.push(
-      `<rect x="${Math.round(dx)}" y="${Math.round(dy)}" width="${Math.round(dw)}" height="${Math.round(dh)}" rx="${isLaptop ? 16 : 32}" fill="${palette.background}" stroke="${fg}" stroke-width="6" />`
-    );
-    parts.push(
-      `<rect x="${Math.round(dx + 22)}" y="${Math.round(dy + 34)}" width="${Math.round(dw - 44)}" height="${Math.round(dh * 0.34)}" rx="10" fill="${palette.accentSoft}" />`
-    );
-    parts.push(
-      `<rect x="${Math.round(dx + 22)}" y="${Math.round(dy + 34 + dh * 0.4)}" width="${Math.round(dw - 44)}" height="${Math.round(dh * 0.16)}" rx="8" fill="${palette.surface}" stroke="${palette.border}" stroke-width="1.5" />`
-    );
-    parts.push(
-      `<rect x="${Math.round(dx + 22)}" y="${Math.round(dy + 34 + dh * 0.62)}" width="${Math.round((dw - 44) * 0.68)}" height="${Math.round(dh * 0.14)}" rx="8" fill="${palette.accent}" />`
-    );
-    if (c.mediaLabel) {
+    if (c.deviceVariant === 'dual-phone') {
+      const dw = Math.min(iw * 0.42, 240);
+      const dh = Math.min(ih * 0.78, 460);
+      const cx = el.x + el.w / 2;
+      const cy = el.y + el.h / 2;
+      parts.push(`<g id="Secondary Phone">`);
       parts.push(
-        svgTextBlock({
-          x: dx + 28,
-          y: dy + 48,
-          text: c.mediaLabel,
-          fontFamily: headingFont,
-          fontSize: 18,
-          fontWeight: 600,
-          fill: palette.textOnAccentSoft,
-          maxWidth: dw - 56,
-          maxLines: 2,
-        })
+        renderPhoneFrameSvg(cx - dw + 10, cy - dh / 2 + 22, dw, dh, palette, fg, headingFont)
       );
+      parts.push('</g>');
+      parts.push(`<g id="Primary Phone">`);
+      parts.push(
+        renderPhoneFrameSvg(
+          cx - 12,
+          cy - dh / 2 - 14,
+          dw,
+          dh,
+          palette,
+          fg,
+          headingFont,
+          c.mediaLabel
+        )
+      );
+      parts.push('</g>');
+    } else if (c.deviceVariant === 'laptop') {
+      const dw = Math.min(iw * 0.86, 620);
+      const dh = Math.min(ih * 0.66, 380);
+      const dx = el.x + (el.w - dw) / 2;
+      const dy = el.y + (el.h - dh) / 2 - 8;
+      parts.push(
+        `<rect id="Laptop Screen" x="${Math.round(dx)}" y="${Math.round(dy)}" width="${Math.round(dw)}" height="${Math.round(dh)}" rx="16" fill="${palette.background}" stroke="${fg}" stroke-width="5" />`
+      );
+      parts.push(
+        `<rect id="Laptop Base" x="${Math.round(dx - 28)}" y="${Math.round(dy + dh + 6)}" width="${Math.round(dw + 56)}" height="14" rx="7" fill="${fg}" />`
+      );
+      parts.push(
+        `<rect id="Screen Hero" x="${Math.round(dx + 24)}" y="${Math.round(dy + 30)}" width="${Math.round(dw - 48)}" height="${Math.round(dh * 0.44)}" rx="10" fill="${palette.accentSoft}" />`
+      );
+      parts.push(
+        `<rect id="Screen Card L" x="${Math.round(dx + 24)}" y="${Math.round(dy + 30 + dh * 0.52)}" width="${Math.round((dw - 64) * 0.5)}" height="${Math.round(dh * 0.3)}" rx="8" fill="${palette.surface}" stroke="${palette.border}" stroke-width="1.5" />`
+      );
+      parts.push(
+        `<rect id="Screen Card R" x="${Math.round(dx + 40 + (dw - 64) * 0.5)}" y="${Math.round(dy + 30 + dh * 0.52)}" width="${Math.round((dw - 64) * 0.5)}" height="${Math.round(dh * 0.3)}" rx="8" fill="${palette.accent}" />`
+      );
+      if (c.mediaLabel) {
+        parts.push(
+          svgTextBlock({
+            id: 'Screen Label',
+            x: dx + 38,
+            y: dy + 46,
+            text: c.mediaLabel,
+            fontFamily: headingFont,
+            fontSize: 20,
+            fontWeight: 600,
+            fill: palette.textOnAccentSoft,
+            maxWidth: dw - 76,
+            maxLines: 2,
+          })
+        );
+      }
+    } else {
+      const dw = Math.min(iw * 0.54, 300);
+      const dh = Math.min(ih * 0.84, 540);
+      const dx = el.x + (el.w - dw) / 2;
+      const dy = el.y + (el.h - dh) / 2;
+      parts.push(renderPhoneFrameSvg(dx, dy, dw, dh, palette, fg, headingFont, c.mediaLabel));
     }
     parts.push('</g>');
     return parts.join('');
   }
 
+  // Progress / Gauge Metric
+  if (el.role === 'chart-progress') {
+    const val = Math.min(100, Math.max(8, c.progressValue ?? 78));
+    let y = iy;
+    if (c.eyebrow) {
+      parts.push(
+        svgTextBlock({
+          id: 'Eyebrow',
+          x: ix,
+          y,
+          text: c.eyebrow,
+          fontFamily: bodyFont,
+          fontSize: 13,
+          fontWeight: 700,
+          fill: palette.accent,
+          maxWidth: iw,
+          maxLines: 1,
+          letterSpacing: 1.4,
+          uppercase: true,
+        })
+      );
+      y += 28;
+    }
+    parts.push(
+      svgTextBlock({
+        id: 'Progress Value',
+        x: ix,
+        y,
+        text: `${val}%`,
+        fontFamily: headingFont,
+        fontSize: 56,
+        fontWeight: 800,
+        fill: fg,
+        maxWidth: iw,
+        maxLines: 1,
+      })
+    );
+    y += 72;
+    if (c.progressLabel || c.title) {
+      parts.push(
+        svgTextBlock({
+          id: 'Progress Label',
+          x: ix,
+          y,
+          text: c.progressLabel || c.title || '',
+          fontFamily: bodyFont,
+          fontSize: 18,
+          fontWeight: 500,
+          fill: muted,
+          maxWidth: iw,
+          maxLines: 2,
+        })
+      );
+    }
+    const barY = el.y + el.h - pad - 18;
+    parts.push(
+      `<rect id="Progress Track" x="${Math.round(ix)}" y="${Math.round(barY)}" width="${Math.round(iw)}" height="14" rx="7" fill="${palette.surfaceAlt}" />`
+    );
+    parts.push(
+      `<rect id="Progress Fill" x="${Math.round(ix)}" y="${Math.round(barY)}" width="${Math.round((iw * val) / 100)}" height="14" rx="7" fill="${palette.accent}" />`
+    );
+    parts.push('</g>');
+    return parts.join('');
+  }
+
+  // Bar Chart
   if (el.role === 'chart-bars' && c.bars && c.bars.length > 0) {
     let cursorY = iy;
     if (c.title) {
       parts.push(
         svgTextBlock({
+          id: 'Chart Title',
           x: ix,
           y: cursorY,
           text: c.title,
@@ -287,11 +562,13 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
       const bx = ix + idx * (barW + barGap);
       const by = cursorY + plotH - bh;
       const isLast = idx === c.bars!.length - 1;
+      parts.push(`<g id="Bar ${idx + 1}">`);
       parts.push(
-        `<rect x="${Math.round(bx)}" y="${Math.round(by)}" width="${Math.round(barW)}" height="${bh}" rx="6" fill="${isLast ? palette.accent : palette.accentSoft}" />`
+        `<rect id="Column" x="${Math.round(bx)}" y="${Math.round(by)}" width="${Math.round(barW)}" height="${bh}" rx="6" fill="${isLast ? palette.accent : palette.accentSoft}" />`
       );
       parts.push(
         svgTextBlock({
+          id: 'Value',
           x: bx + barW / 2,
           y: by - 26,
           text: b.displayValue,
@@ -306,6 +583,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
       );
       parts.push(
         svgTextBlock({
+          id: 'Label',
           x: bx + barW / 2,
           y: cursorY + plotH + 10,
           text: b.label,
@@ -318,11 +596,13 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
           anchor: 'middle',
         })
       );
+      parts.push('</g>');
     });
     parts.push('</g>');
     return parts.join('');
   }
 
+  // Funnel Stages
   if (el.role === 'funnel-stage' && c.funnelStages && c.funnelStages.length > 0) {
     const rowH = Math.min(72, Math.floor((ih - 24) / c.funnelStages.length));
     c.funnelStages.forEach((st, idx) => {
@@ -330,11 +610,13 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
       const rx = ix + (iw - rw) / 2;
       const ry = iy + idx * (rowH + 12);
       const isFirst = idx === 0;
+      parts.push(`<g id="Funnel Stage ${idx + 1}">`);
       parts.push(
-        `<rect x="${Math.round(rx)}" y="${Math.round(ry)}" width="${rw}" height="${rowH - 6}" rx="8" fill="${isFirst ? palette.accent : palette.accentSoft}" />`
+        `<rect id="Stage Bar" x="${Math.round(rx)}" y="${Math.round(ry)}" width="${rw}" height="${rowH - 6}" rx="8" fill="${isFirst ? palette.accent : palette.accentSoft}" />`
       );
       parts.push(
         svgTextBlock({
+          id: 'Stage Text',
           x: rx + 20,
           y: ry + Math.round((rowH - 28) / 2),
           text: `${st.stage} — ${st.value}`,
@@ -346,22 +628,26 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
           maxLines: 1,
         })
       );
+      parts.push('</g>');
     });
     parts.push('</g>');
     return parts.join('');
   }
 
+  // Agenda List
   if (el.role === 'list-agenda' && c.agendaItems && c.agendaItems.length > 0) {
     const rowH = Math.min(86, Math.floor(ih / c.agendaItems.length));
     c.agendaItems.forEach((item, idx) => {
       const ry = iy + idx * rowH;
+      parts.push(`<g id="Chapter ${item.number}">`);
       if (idx > 0) {
         parts.push(
-          `<line x1="${Math.round(ix)}" y1="${Math.round(ry - 8)}" x2="${Math.round(ix + iw)}" y2="${Math.round(ry - 8)}" stroke="${palette.border}" stroke-width="1.2" />`
+          `<line id="Divider" x1="${Math.round(ix)}" y1="${Math.round(ry - 8)}" x2="${Math.round(ix + iw)}" y2="${Math.round(ry - 8)}" stroke="${palette.border}" stroke-width="1.2" />`
         );
       }
       parts.push(
         svgTextBlock({
+          id: 'Number',
           x: ix,
           y: ry + 4,
           text: item.number,
@@ -375,6 +661,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
       );
       parts.push(
         svgTextBlock({
+          id: 'Title',
           x: ix + 64,
           y: ry + 4,
           text: item.title,
@@ -389,6 +676,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
       if (item.detail) {
         parts.push(
           svgTextBlock({
+            id: 'Detail',
             x: ix + 64,
             y: ry + 34,
             text: item.detail,
@@ -400,11 +688,13 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
           })
         );
       }
+      parts.push('</g>');
     });
     parts.push('</g>');
     return parts.join('');
   }
 
+  // Comparison Table
   if (el.role === 'comparison-table' && c.tableHeaders && c.tableRows) {
     const cols = c.tableHeaders.length;
     const colW = iw / cols;
@@ -412,6 +702,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
     c.tableHeaders.forEach((h, ci) => {
       parts.push(
         svgTextBlock({
+          id: `Header ${ci + 1}`,
           x: ix + ci * colW + 12,
           y: iy + 10,
           text: h,
@@ -426,11 +717,13 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
     });
     c.tableRows.forEach((row, ri) => {
       const ry = iy + (ri + 1) * rowH;
+      parts.push(`<g id="Row ${ri + 1}">`);
       parts.push(
-        `<line x1="${Math.round(ix)}" y1="${Math.round(ry)}" x2="${Math.round(ix + iw)}" y2="${Math.round(ry)}" stroke="${palette.border}" stroke-width="1.2" />`
+        `<line id="Row Divider" x1="${Math.round(ix)}" y1="${Math.round(ry)}" x2="${Math.round(ix + iw)}" y2="${Math.round(ry)}" stroke="${palette.border}" stroke-width="1.2" />`
       );
       parts.push(
         svgTextBlock({
+          id: 'Criterion',
           x: ix + 12,
           y: ry + 16,
           text: row.criterion,
@@ -445,6 +738,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
       row.values.forEach((v, vi) => {
         parts.push(
           svgTextBlock({
+            id: `Cell ${vi + 1}`,
             x: ix + (vi + 1) * colW + 12,
             y: ry + 16,
             text: v,
@@ -456,17 +750,21 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
           })
         );
       });
+      parts.push('</g>');
     });
     parts.push('</g>');
     return parts.join('');
   }
 
+  // Gantt Track
   if (el.role === 'gantt-track' && c.ganttRows) {
     const rowH = Math.min(74, Math.floor((ih - 36) / Math.max(1, c.ganttRows.length)));
     c.ganttRows.forEach((row, idx) => {
       const ry = iy + 24 + idx * rowH;
+      parts.push(`<g id="Gantt Track ${idx + 1}">`);
       parts.push(
         svgTextBlock({
+          id: 'Track Label',
           x: ix,
           y: ry + 10,
           text: `${row.phase} · ${row.title}`,
@@ -483,25 +781,29 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
       const bx = trackX + (row.startPct / 100) * trackW;
       const bw = Math.max(48, (row.spanPct / 100) * trackW);
       parts.push(
-        `<rect x="${Math.round(trackX)}" y="${Math.round(ry + 12)}" width="${Math.round(trackW)}" height="24" rx="6" fill="${palette.surfaceAlt}" />`
+        `<rect id="Track Background" x="${Math.round(trackX)}" y="${Math.round(ry + 12)}" width="${Math.round(trackW)}" height="24" rx="6" fill="${palette.surfaceAlt}" />`
       );
       parts.push(
-        `<rect x="${Math.round(bx)}" y="${Math.round(ry + 12)}" width="${Math.round(bw)}" height="24" rx="6" fill="${row.highlighted ? palette.accent : palette.accentSoft}" />`
+        `<rect id="Duration Bar" x="${Math.round(bx)}" y="${Math.round(ry + 12)}" width="${Math.round(bw)}" height="24" rx="6" fill="${row.highlighted ? palette.accent : palette.accentSoft}" />`
       );
+      parts.push('</g>');
     });
     parts.push('</g>');
     return parts.join('');
   }
 
+  // Brand Swatches
   if (el.role === 'brand-swatches' && c.swatches) {
     const swW = (iw - (c.swatches.length - 1) * 16) / c.swatches.length;
     c.swatches.forEach((sw, idx) => {
       const sx = ix + idx * (swW + 16);
+      parts.push(`<g id="Swatch ${sw.label}">`);
       parts.push(
-        `<rect x="${Math.round(sx)}" y="${Math.round(iy)}" width="${Math.round(swW)}" height="${Math.round(ih * 0.62)}" rx="8" fill="${sw.hex}" stroke="${palette.border}" stroke-width="1" />`
+        `<rect id="Color Chip" x="${Math.round(sx)}" y="${Math.round(iy)}" width="${Math.round(swW)}" height="${Math.round(ih * 0.62)}" rx="8" fill="${sw.hex}" stroke="${palette.border}" stroke-width="1" />`
       );
       parts.push(
         svgTextBlock({
+          id: 'Hex Code',
           x: sx,
           y: iy + ih * 0.68,
           text: `${sw.label} · ${sw.hex}`,
@@ -513,7 +815,122 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
           maxLines: 1,
         })
       );
+      parts.push('</g>');
     });
+    parts.push('</g>');
+    return parts.join('');
+  }
+
+  // Brand Logo Block
+  if (el.role === 'brand-logo') {
+    parts.push(
+      svgTextBlock({
+        id: 'Brand Eyebrow',
+        x: ix,
+        y: iy,
+        text: c.eyebrow || 'PRIMARY WORDMARK',
+        fontFamily: bodyFont,
+        fontSize: 13,
+        fontWeight: 700,
+        fill: el.fillType === 'accent' ? palette.textOnAccent : palette.accent,
+        maxWidth: iw,
+        maxLines: 1,
+        letterSpacing: 1.5,
+        uppercase: true,
+      })
+    );
+    parts.push(
+      svgTextBlock({
+        id: 'Brand Wordmark',
+        x: ix,
+        y: iy + ih * 0.34,
+        text: c.brandName || c.title || 'MODULA',
+        fontFamily: headingFont,
+        fontSize: Math.min(72, Math.max(42, Math.round(el.w * 0.085))),
+        fontWeight: 800,
+        fill: fg,
+        maxWidth: iw,
+        maxLines: 1,
+      })
+    );
+    parts.push('</g>');
+    return parts.join('');
+  }
+
+  // Brand Typography Specimen
+  if (el.role === 'brand-type') {
+    parts.push(
+      svgTextBlock({
+        id: 'Type Eyebrow',
+        x: ix,
+        y: iy,
+        text: c.eyebrow || 'TYPOGRAPHY SPECIMEN',
+        fontFamily: bodyFont,
+        fontSize: 13,
+        fontWeight: 700,
+        fill: palette.accent,
+        maxWidth: iw,
+        maxLines: 1,
+        letterSpacing: 1.4,
+        uppercase: true,
+      })
+    );
+    parts.push(
+      svgTextBlock({
+        id: 'Aa Specimen',
+        x: ix,
+        y: iy + 36,
+        text: 'Aa Bb Cc',
+        fontFamily: headingFont,
+        fontSize: 64,
+        fontWeight: 700,
+        fill: fg,
+        maxWidth: iw,
+        maxLines: 1,
+      })
+    );
+    parts.push(
+      svgTextBlock({
+        id: 'Font Pairing',
+        x: ix,
+        y: iy + 124,
+        text: `Display: ${headingFont} · Body: ${bodyFont}`,
+        fontFamily: bodyFont,
+        fontSize: 17,
+        fill: muted,
+        maxWidth: iw,
+        maxLines: 2,
+      })
+    );
+    parts.push('</g>');
+    return parts.join('');
+  }
+
+  // Brand Grid Specimen
+  if (el.role === 'brand-grid') {
+    parts.push(
+      svgTextBlock({
+        id: 'Grid Eyebrow',
+        x: ix,
+        y: iy,
+        text: c.eyebrow || '12-COLUMN GRID SPEC',
+        fontFamily: bodyFont,
+        fontSize: 13,
+        fontWeight: 700,
+        fill: palette.accent,
+        maxWidth: iw,
+        maxLines: 1,
+        letterSpacing: 1.4,
+        uppercase: true,
+      })
+    );
+    const colGap = 10;
+    const colW = (iw - colGap * 11) / 12;
+    for (let i = 0; i < 12; i++) {
+      parts.push(
+        `<rect id="Grid Col ${i + 1}" x="${Math.round(ix + i * (colW + colGap))}" y="${Math.round(iy + 36)}" width="${Math.round(colW)}" height="${Math.max(40, Math.round(ih - 52))}" rx="3" fill="${palette.accentSoft}" />`
+      );
+    }
     parts.push('</g>');
     return parts.join('');
   }
@@ -522,25 +939,61 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
   let y = iy;
 
   if (el.role === 'icon-feature-card') {
+    parts.push(`<g id="Icon Badge">`);
     parts.push(
-      `<rect x="${Math.round(ix)}" y="${Math.round(y)}" width="44" height="44" rx="10" fill="${palette.accentSoft}" />`
+      `<rect id="Icon Box" x="${Math.round(ix)}" y="${Math.round(y)}" width="44" height="44" rx="10" fill="${palette.accentSoft}" />`
     );
-    parts.push(
-      `<circle cx="${Math.round(ix + 22)}" cy="${Math.round(y + 22)}" r="9" fill="none" stroke="${palette.accent}" stroke-width="2.5" />`
-    );
+    parts.push(renderGeometricIconSvg(c.iconKind, ix, y, palette.accent));
+    parts.push('</g>');
     y += 62;
   }
 
   if (el.role === 'media-placeholder' || el.role === 'illustration-frame') {
-    parts.push(
-      `<line x1="${Math.round(el.x + 24)}" y1="${Math.round(el.y + 24)}" x2="${Math.round(el.x + el.w - 24)}" y2="${Math.round(el.y + el.h - 24)}" stroke="${palette.border}" stroke-width="1.5" stroke-dasharray="6 6" />`
-    );
-    parts.push(
-      `<circle cx="${Math.round(el.x + el.w * 0.66)}" cy="${Math.round(el.y + el.h * 0.42)}" r="${Math.round(Math.min(el.w, el.h) * 0.16)}" fill="${palette.accent}" opacity="0.88" />`
-    );
+    if (c.primitives && c.primitives.length > 0) {
+      parts.push(`<g id="Vector Composition">`);
+      c.primitives.forEach((prim, idx) => {
+        const px = Math.round(el.x + prim.nx * el.w);
+        const py = Math.round(el.y + prim.ny * el.h);
+        const pw = Math.round(prim.nw * el.w);
+        const ph = Math.round(prim.nh * el.h);
+        const color =
+          prim.colorRole === 'accent'
+            ? palette.accent
+            : prim.colorRole === 'accentSoft'
+            ? palette.accentSoft
+            : prim.colorRole === 'text'
+            ? fg
+            : prim.colorRole === 'border'
+            ? palette.border
+            : palette.surface;
+        if (prim.kind === 'circle') {
+          const rad = Math.round(Math.min(pw, ph) / 2);
+          parts.push(
+            `<circle id="Shape ${idx + 1}" cx="${Math.round(px + pw / 2)}" cy="${Math.round(py + ph / 2)}" r="${rad}" fill="${color}" fill-opacity="${prim.opacity}" />`
+          );
+        } else if (prim.kind === 'line') {
+          parts.push(
+            `<line id="Line ${idx + 1}" x1="${px}" y1="${py}" x2="${px + pw}" y2="${py + ph}" stroke="${color}" stroke-opacity="${prim.opacity}" stroke-width="2" />`
+          );
+        } else {
+          parts.push(
+            `<rect id="Rect ${idx + 1}" x="${px}" y="${py}" width="${pw}" height="${ph}" rx="${prim.kind === 'pill' ? Math.round(ph / 2) : 8}" fill="${color}" fill-opacity="${prim.opacity}" />`
+          );
+        }
+      });
+      parts.push('</g>');
+    } else {
+      parts.push(
+        `<line id="Guide Diagonal" x1="${Math.round(el.x + 24)}" y1="${Math.round(el.y + 24)}" x2="${Math.round(el.x + el.w - 24)}" y2="${Math.round(el.y + el.h - 24)}" stroke="${palette.border}" stroke-width="1.5" stroke-dasharray="6 6" />`
+      );
+      parts.push(
+        `<circle id="Focal Accent" cx="${Math.round(el.x + el.w * 0.66)}" cy="${Math.round(el.y + el.h * 0.42)}" r="${Math.round(Math.min(el.w, el.h) * 0.16)}" fill="${palette.accent}" fill-opacity="0.88" />`
+      );
+    }
     if (c.mediaLabel) {
       parts.push(
         svgTextBlock({
+          id: 'Media Caption',
           x: ix,
           y: el.y + el.h - 52,
           text: c.mediaLabel,
@@ -560,6 +1013,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
   if (c.eyebrow || c.stepDate) {
     parts.push(
       svgTextBlock({
+        id: 'Eyebrow',
         x: ix,
         y,
         text: c.stepDate ? `${c.stepIndex || ''} · ${c.stepDate}` : c.eyebrow || '',
@@ -577,9 +1031,11 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
   }
 
   if (c.metricValue) {
-    const mSize = el.role === 'divider-numeral' ? 112 : el.role === 'big-stat-mosaic' ? 76 : 64;
+    const mSize =
+      el.role === 'divider-numeral' ? 112 : el.role === 'big-stat-mosaic' ? 76 : 64;
     parts.push(
       svgTextBlock({
+        id: 'Metric Value',
         x: ix,
         y,
         text: c.metricValue,
@@ -597,6 +1053,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
   if (c.metricLabel) {
     parts.push(
       svgTextBlock({
+        id: 'Metric Label',
         x: ix,
         y,
         text: c.metricLabel,
@@ -624,6 +1081,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
     const lines = wrapTextLines(c.title, iw, tSize, isHero ? 3 : 2);
     parts.push(
       svgTextBlock({
+        id: 'Heading',
         x: ix,
         y,
         text: c.title,
@@ -644,6 +1102,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
     const lines = wrapTextLines(c.subtitle, iw, sSize, 3);
     parts.push(
       svgTextBlock({
+        id: 'Subtitle',
         x: ix,
         y,
         text: c.subtitle,
@@ -660,6 +1119,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
   if (c.body && y < el.y + el.h - 32) {
     parts.push(
       svgTextBlock({
+        id: 'Body Copy',
         x: ix,
         y,
         text: c.body,
@@ -674,10 +1134,11 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
   }
 
   if (c.bullets && c.bullets.length > 0) {
-    c.bullets.slice(0, 5).forEach((b) => {
+    c.bullets.slice(0, 5).forEach((b, bIdx) => {
       if (y > el.y + el.h - 28) return;
       parts.push(
         svgTextBlock({
+          id: `Bullet ${bIdx + 1}`,
           x: ix,
           y,
           text: `•  ${b}`,
@@ -695,6 +1156,7 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
   if (c.author) {
     parts.push(
       svgTextBlock({
+        id: 'Attribution',
         x: ix,
         y: el.y + el.h - 56,
         text: `${c.author}${c.authorRole ? ` · ${c.authorRole}` : ''}`,
@@ -713,11 +1175,13 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
     const btnW = Math.min(iw, Math.max(200, c.ctaPrimary.length * 12 + 48));
     const btnBg = el.fillType === 'accent' ? palette.textOnAccent : palette.accent;
     const btnFg = el.fillType === 'accent' ? palette.accent : palette.textOnAccent;
+    parts.push(`<g id="Primary CTA">`);
     parts.push(
-      `<rect x="${Math.round(ix)}" y="${Math.round(btnY)}" width="${Math.round(btnW)}" height="48" rx="${Math.min(10, r)}" fill="${btnBg}" />`
+      `<rect id="CTA Button" x="${Math.round(ix)}" y="${Math.round(btnY)}" width="${Math.round(btnW)}" height="48" rx="${Math.min(10, r)}" fill="${btnBg}" />`
     );
     parts.push(
       svgTextBlock({
+        id: 'CTA Label',
         x: ix + 24,
         y: btnY + 13,
         text: c.ctaPrimary,
@@ -729,25 +1193,91 @@ function renderElementSvg(el: LayoutElement, slide: GeneratedSlide): string {
         maxLines: 1,
       })
     );
+    parts.push('</g>');
   }
 
   parts.push('</g>');
   return parts.join('');
 }
 
+function renderSlideGroupInner(slide: GeneratedSlide, slideIndex: number): string {
+  const bg = slide.dna.palette.background;
+  const children = slide.elements
+    .map((el, idx) => renderElementSvg(el, slide, idx))
+    .join('');
+  const frameName = `Slide ${String(slideIndex + 1).padStart(2, '0')} - ${slide.name}`;
+  return `<g id="${cleanLayerName(frameName)}">
+    <rect id="Canvas Background" width="${CANVAS_W}" height="${CANVAS_H}" fill="${bg}" />
+    ${children}
+  </g>`;
+}
+
 /**
- * Generates a clean 1920x1080 Figma-ready editable SVG frame.
- * Pasting or dragging this SVG into Figma / Figma Slides produces native editable vector & text layers.
+ * Generates a single 1920x1080 Figma-native editable SVG frame.
+ * Copying & pasting (Cmd/Ctrl+V) directly into Figma or Figma Slides produces editable vector & text layers.
  */
 export function renderSlideToFigmaSvg(slide: GeneratedSlide, slideIndex = 0): string {
-  const bg = slide.dna.palette.background;
-  const children = slide.elements.map((el) => renderElementSvg(el, slide)).join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${CANVAS_W}" height="${CANVAS_H}" viewBox="0 0 ${CANVAS_W} ${CANVAS_H}" fill="none">
-  <g id="modula-slide-${String(slideIndex + 1).padStart(2, '0')}">
-    <rect width="${CANVAS_W}" height="${CANVAS_H}" fill="${bg}" />
-    ${children}
-  </g>
+  ${renderSlideGroupInner(slide, slideIndex)}
 </svg>`;
+}
+
+/**
+ * Generates a Multi-Slide Figma Artboard Sheet SVG containing every slide in the deck
+ * spaced cleanly on a 2-column canvas (120px gutter) so one paste into Figma drops every editable slide.
+ */
+export function renderDeckToFigmaSvg(slides: GeneratedSlide[]): string {
+  if (slides.length <= 1) {
+    return renderSlideToFigmaSvg(slides[0], 0);
+  }
+  const cols = slides.length <= 3 ? slides.length : 2;
+  const rows = Math.ceil(slides.length / cols);
+  const gap = 120;
+  const totalW = cols * CANVAS_W + (cols - 1) * gap;
+  const totalH = rows * CANVAS_H + (rows - 1) * gap;
+
+  const frames = slides
+    .map((slide, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const tx = col * (CANVAS_W + gap);
+      const ty = row * (CANVAS_H + gap);
+      return `<g transform="translate(${tx}, ${ty})">${renderSlideGroupInner(slide, idx)}</g>`;
+    })
+    .join('\n  ');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" fill="none">
+  ${frames}
+</svg>`;
+}
+
+/**
+ * Bulletproof clipboard writer with execCommand fallback so Copy SVG works reliably inside iframes.
+ */
+async function copyTextReliably(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to legacy textarea copy
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 function triggerFileDownload(blob: Blob, filename: string): void {
@@ -768,21 +1298,190 @@ export function exportSlideToFigmaSvg(slide: GeneratedSlide, index = 0): void {
   triggerFileDownload(blob, `modula-figma-${String(index + 1).padStart(2, '0')}-${slug}.svg`);
 }
 
-export async function copySlideSvgToClipboard(slide: GeneratedSlide, index = 0): Promise<boolean> {
+export function exportDeckToFigmaSvg(slides: GeneratedSlide[]): void {
+  const svg = renderDeckToFigmaSvg(slides);
+  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  triggerFileDownload(blob, `modula-figma-deck-${slides.length}-slides.svg`);
+}
+
+export async function copySlideSvgToClipboard(
+  slide: GeneratedSlide,
+  index = 0
+): Promise<boolean> {
+  return copyTextReliably(renderSlideToFigmaSvg(slide, index));
+}
+
+export async function copyDeckSvgToClipboard(slides: GeneratedSlide[]): Promise<boolean> {
+  return copyTextReliably(renderDeckToFigmaSvg(slides));
+}
+
+/**
+ * Exports a crisp 1920x1080 PNG image of the current slide (for Notion, LinkedIn, Slack, Keynote).
+ */
+export async function exportSlideToPng(slide: GeneratedSlide, index = 0): Promise<boolean> {
   const svg = renderSlideToFigmaSvg(slide, index);
-  try {
-    await navigator.clipboard.writeText(svg);
-    return true;
-  } catch {
-    return false;
+  const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(svgBlob);
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = CANVAS_W;
+        canvas.height = CANVAS_H;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(url);
+          resolve(false);
+          return;
+        }
+        ctx.fillStyle = slide.dna.palette.background;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        ctx.drawImage(img, 0, 0, CANVAS_W, CANVAS_H);
+        URL.revokeObjectURL(url);
+
+        canvas.toBlob((pngBlob) => {
+          if (!pngBlob) {
+            resolve(false);
+            return;
+          }
+          const slug =
+            slide.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'slide';
+          triggerFileDownload(
+            pngBlob,
+            `modula-slide-${String(index + 1).padStart(2, '0')}-${slug}.png`
+          );
+          resolve(true);
+        }, 'image/png');
+      } catch {
+        URL.revokeObjectURL(url);
+        resolve(false);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(false);
+    };
+    img.src = url;
+  });
+}
+
+/**
+ * Exports portable Modula Deck JSON (`modula_deck_v1` compatible) for backup, sharing, or AI editing.
+ */
+export function exportDeckToJson(
+  slides: GeneratedSlide[],
+  deckDNA: VisualDNA,
+  title = 'Modula Presentation'
+): void {
+  const payload = {
+    schema: 'modula_deck_v1',
+    deckTitle: title,
+    style: deckDNA.aesthetic,
+    headingFont: deckDNA.headingFont,
+    bodyFont: deckDNA.bodyFont,
+    palette: deckDNA.palette,
+    slides: slides.map((s) => ({
+      id: s.id,
+      name: s.name,
+      archetype: s.archetype,
+      structure: s.structure,
+      variantLabel: s.variantLabel,
+      elements: s.elements.map((el) => ({
+        role: el.role,
+        tier: el.tier,
+        fillType: el.fillType,
+        rect: { x: el.x, y: el.y, w: el.w, h: el.h },
+        content: el.content,
+      })),
+    })),
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'modula-deck';
+  triggerFileDownload(blob, `${slug}.modula.json`);
+}
+
+/**
+ * Triggers a clean 16:9 Vector Print-to-PDF dialog using a hidden iframe (no popup blockers).
+ */
+export function exportSlidesToPdfPrint(
+  slides: GeneratedSlide[],
+  deckTitle = 'Modula Presentation'
+): void {
+  const fontSet = new Set<string>();
+  slides.forEach((s) => {
+    fontSet.add(s.dna.headingFont);
+    fontSet.add(s.dna.bodyFont);
+  });
+  const googleFontLinks = Array.from(fontSet)
+    .map(
+      (f) =>
+        `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(f)}:wght@400;500;600;700;800&display=swap" />`
+    )
+    .join('\n');
+
+  const pages = slides
+    .map(
+      (slide, idx) =>
+        `<div class="page">${renderSlideToFigmaSvg(slide, idx)}</div>`
+    )
+    .join('\n');
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentDocument;
+  if (!doc) {
+    document.body.removeChild(iframe);
+    return;
   }
+
+  doc.open();
+  doc.write(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escXml(deckTitle)}</title>
+  ${googleFontLinks}
+  <style>
+    @page { size: 13.333in 7.5in; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #ffffff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .page { width: 13.333in; height: 7.5in; page-break-after: always; overflow: hidden; }
+    .page:last-child { page-break-after: auto; }
+    .page svg { width: 100%; height: 100%; display: block; }
+  </style>
+</head>
+<body>${pages}</body>
+</html>`);
+  doc.close();
+
+  setTimeout(() => {
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+    setTimeout(() => {
+      if (iframe.parentNode) document.body.removeChild(iframe);
+    }, 2000);
+  }, 450);
 }
 
 /**
  * Exports the entire deck as a self-contained offline 16:9 Local Website Presentation (.html).
- * Opens directly in Chrome, Safari, Arc, or Edge with keyboard navigation, fullscreen, grid overview, and print-to-PDF.
+ * Opens directly in Chrome, Safari, Arc, or Edge with keyboard navigation, fullscreen, and print-to-PDF.
  */
-export function exportSlidesToHtmlDeck(slides: GeneratedSlide[], deckTitle = 'Modula Presentation'): void {
+export function exportSlidesToHtmlDeck(
+  slides: GeneratedSlide[],
+  deckTitle = 'Modula Presentation'
+): void {
   const fontSet = new Set<string>();
   slides.forEach((s) => {
     fontSet.add(s.dna.headingFont);
@@ -825,10 +1524,11 @@ export function exportSlidesToHtmlDeck(slides: GeneratedSlide[], deckTitle = 'Mo
     #hud button { background: transparent; border: none; color: #f4f5f7; cursor: pointer; font-size: 12px; padding: 2px 6px; border-radius: 4px; }
     #hud button:hover { background: rgba(255,255,255,0.14); }
     @media print {
+      @page { size: 13.333in 7.5in; margin: 0; }
       html, body { background: #fff; overflow: visible; height: auto; }
       #stage { display: block; height: auto; }
       #hud { display: none !important; }
-      .slide { display: block !important; width: 100vw; height: 56.25vw; page-break-after: always; box-shadow: none; }
+      .slide { display: block !important; width: 13.333in; height: 7.5in; page-break-after: always; box-shadow: none; }
     }
   </style>
 </head>
