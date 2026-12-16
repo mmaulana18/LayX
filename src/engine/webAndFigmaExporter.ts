@@ -55,7 +55,7 @@ function wrapTextLines(
  * and explicit absolute x/y per line (<tspan x="..." y="...">) so Figma imports multi-line
  * text as cleanly positioned editable text nodes without dy stacking bugs.
  */
-function svgTextBlock(opts: {
+function baseSvgTextBlock(opts: {
   id?: string;
   x: number;
   y: number;
@@ -197,7 +197,7 @@ function renderPhoneFrameSvg(
   );
   if (label) {
     parts.push(
-      svgTextBlock({
+      baseSvgTextBlock({
         id: 'Device Label',
         x: dx + 30,
         y: dy + 50,
@@ -215,8 +215,22 @@ function renderPhoneFrameSvg(
 }
 
 function renderElementSvg(el: LayoutElement, slide: GeneratedSlide, orderIdx: number): string {
-  const { palette, cornerRadius, surfaceStyle, headingFont, bodyFont } = slide.dna;
-  const { bg, fg, muted, border } = resolveColors(el.fillType, palette);
+  const { palette, surfaceStyle } = slide.dna;
+  const headingFont = el.headingFontOverride || slide.dna.headingFont;
+  const bodyFont = el.bodyFontOverride || slide.dna.bodyFont;
+  const cornerRadius =
+    el.cornerRadiusOverride !== undefined ? el.cornerRadiusOverride : slide.dna.cornerRadius;
+  const fScale = el.fontScale ?? 1;
+  const svgTextBlock = (opts: Parameters<typeof baseSvgTextBlock>[0]) =>
+    baseSvgTextBlock({
+      ...opts,
+      fontSize: Math.max(11, Math.round(opts.fontSize * fScale)),
+    });
+  const resolved = resolveColors(el.fillType, palette);
+  const bg = resolved.bg;
+  const fg = el.textColorOverride || resolved.fg;
+  const muted = el.textColorOverride || resolved.muted;
+  const border = resolved.border;
   const r = Math.min(cornerRadius, Math.round(Math.min(el.w, el.h) / 4));
   const pad = el.w < 300 || el.h < 180 ? 22 : 34;
   const ix = el.x + pad;

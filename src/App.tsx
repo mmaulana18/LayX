@@ -22,6 +22,14 @@ import {
   Printer,
   FileJson,
   Layers,
+  Play,
+  ZoomIn,
+  ZoomOut,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  CopyPlus,
+  Trash2,
 } from 'lucide-react';
 import {
   AestheticStyle,
@@ -32,6 +40,7 @@ import {
   ElementFillType,
   FocalPreference,
   GeneratedSlide,
+  LayoutElement,
   LayoutLocks,
   LayoutStructure,
   ProportionSystem,
@@ -66,13 +75,15 @@ import {
   exportSlideToFigmaSvg,
   exportSlideToPng,
 } from './engine/webAndFigmaExporter';
-import { CANVAS_H, CANVAS_W } from './engine/mathUtils';
+import { CANVAS_H, CANVAS_W, clamp } from './engine/mathUtils';
+import { solveNumericGeometryEdit } from './engine/autoLayoutSolver';
 import { SlideCanvas } from './components/SlideCanvas';
 import { ControlPanel } from './components/ControlPanel';
 import { DeckFilmstrip } from './components/DeckFilmstrip';
 import { ExploreWall } from './components/ExploreWall';
 import { PatternLibrary } from './components/PatternLibrary';
 import { AiDeckCompiler } from './components/AiDeckCompiler';
+import { LivePresentation } from './components/LivePresentation';
 
 const STORAGE_KEY = 'modula_studio_deck_v1';
 const APPEARANCE_KEY = 'modula_ui_appearance_v1';
@@ -215,6 +226,9 @@ export default function App() {
     dna: true,
   });
   const [showXRay, setShowXRay] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [fixAutoLayout, setFixAutoLayout] = useState(true);
+  const [isPresenting, setIsPresenting] = useState(false);
   const [viewMode, setViewMode] = useState<'canvas' | 'explore'>('canvas');
   const [exploreWorldStyles, setExploreWorldStyles] = useState(true);
   const [exploreCards, setExploreCards] = useState<ExploreWallCard[]>([]);
@@ -223,6 +237,15 @@ export default function App() {
   const [exportState, setExportState] = useState<'idle' | 'exporting' | 'done'>('idle');
   const [exportToast, setExportToast] = useState<string | null>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  const elementFontChoices = useMemo(() => {
+    const names = new Set<string>();
+    CURATED_FONT_PAIRINGS.forEach((p) => {
+      names.add(p.heading);
+      names.add(p.body);
+    });
+    return Array.from(names).sort();
+  }, []);
 
   const activeSlide = useMemo(
     () => slides.find((s) => s.id === activeSlideId) || slides[0],
@@ -677,6 +700,92 @@ export default function App() {
     [activeSlide.id, pushHistory]
   );
 
+  const handleUpdateElementsLive = useCallback(
+    (nextElements: LayoutElement[]) => {
+      setSlides((prev) =>
+        prev.map((s) => (s.id === activeSlide.id ? { ...s, elements: nextElements } : s))
+      );
+    },
+    [activeSlide.id]
+  );
+
+  const handlePatchElement = useCallback(
+    (elementId: string, patch: Partial<LayoutElement>) => {
+      pushHistory();
+      if (patch.headingFontOverride) loadGoogleFont(patch.headingFontOverride);
+      if (patch.bodyFontOverride) loadGoogleFont(patch.bodyFontOverride);
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          return {
+            ...s,
+            elements: s.elements.map((el) =>
+              el.id === elementId ? { ...el, ...patch } : el
+            ),
+          };
+        })
+      );
+    },
+    [activeSlide.id, pushHistory]
+  );
+
+  const handleNumericGeometryChange = useCallback(
+    (elementId: string, field: 'x' | 'y' | 'w' | 'h', nextValue: number) => {
+      if (Number.isNaN(nextValue)) return;
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          const solved = solveNumericGeometryEdit(s.elements, elementId, field, nextValue, {
+            fixAutoLayout,
+            gutter: s.dna.gutter,
+            margin: s.dna.margin,
+            snap: 1,
+          });
+          return { ...s, elements: solved };
+        })
+      );
+    },
+    [activeSlide.id, fixAutoLayout, pushHistory]
+  );
+
+  const handleDuplicateElement = useCallback(
+    (elementId: string) => {
+      const target = activeSlide.elements.find((e) => e.id === elementId);
+      if (!target) return;
+      pushHistory();
+      const copy: LayoutElement = {
+        ...structuredClone(target),
+        id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        x: Math.round(clamp(target.x + 32, 0, CANVAS_W - target.w)),
+        y: Math.round(clamp(target.y + 32, 0, CANVAS_H - target.h)),
+      };
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id ? { ...s, elements: [...s.elements, copy] } : s
+        )
+      );
+      setSelectedElementId(copy.id);
+    },
+    [activeSlide.elements, activeSlide.id, pushHistory]
+  );
+
+  const handleDeleteElement = useCallback(
+    (elementId: string) => {
+      if (activeSlide.elements.length <= 1) return;
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id
+            ? { ...s, elements: s.elements.filter((el) => el.id !== elementId) }
+            : s
+        )
+      );
+      setSelectedElementId(null);
+    },
+    [activeSlide.elements.length, activeSlide.id, pushHistory]
+  );
+
   /** Opens a curated pattern from the Pattern Library directly into Studio Canvas */
   const handleUsePatternFromLibrary = useCallback(
     (patternSlide: GeneratedSlide, adoptDNA: boolean) => {
@@ -958,25 +1067,59 @@ export default function App() {
     [activeSlide, deckDNA, slides, showToast]
   );
 
-  // Keyboard shortcuts: Space to generate new layout (in Studio), Cmd/Ctrl+Z undo, Cmd/Ctrl+Shift+Z redo
+  // Keyboard shortcuts: Zoom (Cmd +/- / 0 / 1), Present (Cmd+Enter), Undo/Redo, Duplicate/Delete Element, Space generate
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isPresenting) return;
+
       const target = e.target as HTMLElement | null;
-      if (
+      const inEditable =
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+          target.isContentEditable);
+
+      // Cmd/Ctrl + Enter launches Live Presentation
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault();
+        setIsPresenting(true);
         return;
       }
+
+      // Pro design tool Zoom shortcuts in Studio Canvas
+      if (workspaceTab === 'studio' && viewMode === 'canvas' && (e.metaKey || e.ctrlKey)) {
+        if (e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          setZoom((z) => Number(clamp(z + 0.15, 0.35, 3.0).toFixed(2)));
+          return;
+        }
+        if (e.key === '-') {
+          e.preventDefault();
+          setZoom((z) => Number(clamp(z - 0.15, 0.35, 3.0).toFixed(2)));
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          setZoom(1);
+          return;
+        }
+        if (e.key === '1') {
+          e.preventDefault();
+          setZoom(1.5);
+          return;
+        }
+      }
+
+      if (inEditable) return;
+
       if (
         workspaceTab === 'studio' &&
         e.code === 'Space' &&
         !e.metaKey &&
         !e.ctrlKey &&
-        !e.altKey
+        !e.altKey &&
+        zoom <= 1.01
       ) {
         e.preventDefault();
         if (viewMode === 'explore') {
@@ -986,15 +1129,51 @@ export default function App() {
         }
         return;
       }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
+        return;
+      }
+
+      if (
+        workspaceTab === 'studio' &&
+        viewMode === 'canvas' &&
+        selectedElementId &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 'd'
+      ) {
+        e.preventDefault();
+        handleDuplicateElement(selectedElementId);
+        return;
+      }
+
+      if (
+        workspaceTab === 'studio' &&
+        viewMode === 'canvas' &&
+        selectedElementId &&
+        (e.key === 'Delete' || e.key === 'Backspace')
+      ) {
+        e.preventDefault();
+        handleDeleteElement(selectedElementId);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRedo, handleUndo, regenerateActiveSlide, refreshExploreWall, viewMode, workspaceTab]);
+  }, [
+    handleDeleteElement,
+    handleDuplicateElement,
+    handleRedo,
+    handleUndo,
+    isPresenting,
+    regenerateActiveSlide,
+    refreshExploreWall,
+    selectedElementId,
+    viewMode,
+    workspaceTab,
+    zoom,
+  ]);
 
   const activeSlideIndex = slides.findIndex((s) => s.id === activeSlide.id);
 
@@ -1133,6 +1312,17 @@ export default function App() {
               </>
             )}
           </div>
+
+          {/* Live Presentation Launch CTA */}
+          <button
+            type="button"
+            onClick={() => setIsPresenting(true)}
+            title="Start Live Presentation (Cmd/Ctrl + Enter)"
+            className="h-9 px-3.5 rounded-md border border-border bg-surface hover:border-fg text-fg text-[12.5px] font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            <span>Present</span>
+          </button>
 
           {/* Primary Split Export Button: PPTX · Local HTML · Figma SVG */}
           <div className="relative">
@@ -1554,8 +1744,8 @@ export default function App() {
               />
             ) : (
               <div className="flex-1 min-h-0 flex flex-col px-6 py-4 gap-2.5 overflow-hidden">
-                {/* Quiet unboxed canvas metadata line */}
-                <div className="flex items-center justify-between text-[12px] text-fg-muted shrink-0">
+                {/* Quiet Canvas Bar: Slide Title · Fix Auto Layout Checkbox · Pro Zoom Controls */}
+                <div className="flex items-center justify-between gap-4 text-[12px] text-fg-muted shrink-0">
                   <div className="flex items-center gap-2 min-w-0 truncate">
                     <span className="font-studio-mono font-medium text-fg">
                       {String(activeSlideIndex + 1).padStart(2, '0')}
@@ -1564,55 +1754,248 @@ export default function App() {
                     <span aria-hidden="true">·</span>
                     <span className="truncate">{activeSlide.variantLabel}</span>
                   </div>
-                  <div className="flex items-center gap-2 font-studio-mono text-[11.5px] text-fg-subtle shrink-0">
-                    <span>1920 × 1080</span>
-                    <span aria-hidden="true">·</span>
-                    <span>16:9</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Space to generate · Click text to edit</span>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    {/* Elastic Fix Auto Layout Checkbox */}
+                    <label
+                      title="When checked, resizing any shape automatically adjusts neighboring shapes to preserve exact gutter spacing. Dragging a card swaps slots cleanly."
+                      className="flex items-center gap-1.5 cursor-pointer select-none px-2 py-1 rounded-md border border-border bg-surface hover:border-border-strong transition-colors"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={fixAutoLayout}
+                        onChange={(e) => setFixAutoLayout(e.target.checked)}
+                        className="w-3.5 h-3.5 accent-select rounded cursor-pointer"
+                      />
+                      <span className="text-[11.5px] font-medium text-fg whitespace-nowrap">
+                        Fix Auto Layout
+                      </span>
+                    </label>
+
+                    {/* Pro Zoom Control Cluster */}
+                    <div className="flex items-center gap-0.5 px-1 py-0.5 rounded-md border border-border bg-surface">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setZoom((z) => Number(clamp(z - 0.15, 0.35, 3.0).toFixed(2)))
+                        }
+                        title="Zoom Out (Cmd/Ctrl -)"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-subtle transition-colors"
+                      >
+                        <ZoomOut className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setZoom(1)}
+                        title="Reset to Fit (Cmd/Ctrl 0)"
+                        className="h-6 px-1.5 font-studio-mono text-[11px] font-medium tabular-nums text-fg hover:bg-subtle rounded transition-colors whitespace-nowrap"
+                      >
+                        {Math.round(zoom * 100)}%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setZoom((z) => Number(clamp(z + 0.15, 0.35, 3.0).toFixed(2)))
+                        }
+                        title="Zoom In (Cmd/Ctrl +)"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-subtle transition-colors"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                      </button>
+                      {Math.abs(zoom - 1) > 0.02 && (
+                        <button
+                          type="button"
+                          onClick={() => setZoom(1)}
+                          className="h-6 px-1.5 text-[10.5px] font-medium text-select-text bg-select-soft rounded ml-0.5 transition-colors whitespace-nowrap"
+                        >
+                          Fit
+                        </button>
+                      )}
+                    </div>
+
+                    <span className="hidden 2xl:inline font-studio-mono text-[11px] text-fg-subtle whitespace-nowrap">
+                      Pinch / Ctrl+Scroll zoom · Click text to edit
+                    </span>
                   </div>
                 </div>
 
-                {/* 16:9 Aspect-Fitted Stage */}
+                {/* 16:9 Interactive Zoomable & Editable Stage */}
                 <div className="flex-1 min-h-0 w-full">
                   <SlideCanvas
                     slide={activeSlide}
                     showXRay={showXRay}
                     interactive={true}
                     fitContainer={true}
+                    zoom={zoom}
+                    onZoomChange={setZoom}
+                    fixAutoLayout={fixAutoLayout}
                     selectedElementId={selectedElementId}
                     onSelectElement={setSelectedElementId}
                     onUpdateElementContent={handleUpdateElementContent}
+                    onElementsChange={handleUpdateElementsLive}
+                    onStartHistoryBatch={pushHistory}
                   />
                 </div>
 
-                {/* Contextual Box Geometry Inspector */}
+                {/* FULL ELEMENT EDITOR BAR (Geometry · Typography · Radius · Fill · Actions) */}
                 {selectedElement && (
-                  <div className="shrink-0 flex items-center justify-between gap-4 px-3.5 py-2 bg-surface border border-border rounded-md text-[12px]">
-                    <div className="flex items-center gap-3 font-studio-mono text-[11.5px] text-fg-muted min-w-0 truncate">
-                      <span className="font-sans font-semibold text-fg">
+                  <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3.5 py-2 bg-surface border border-border rounded-md text-[12px]">
+                    {/* Left: Tag + Editable X / Y / W / H Geometry */}
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <span className="font-semibold text-fg whitespace-nowrap">
                         {selectedElement.hierarchyTag}
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {selectedElement.w} × {selectedElement.h}px
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        Ratio {(selectedElement.w / selectedElement.h).toFixed(2)}:1
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        Area{' '}
-                        {Math.round(
-                          ((selectedElement.w * selectedElement.h) / (CANVAS_W * CANVAS_H)) * 100
-                        )}
-                        %
-                      </span>
+
+                      <div className="flex items-center gap-1.5 font-studio-mono text-[11px]">
+                        {(
+                          [
+                            { key: 'x', label: 'X', val: selectedElement.x },
+                            { key: 'y', label: 'Y', val: selectedElement.y },
+                            { key: 'w', label: 'W', val: selectedElement.w },
+                            { key: 'h', label: 'H', val: selectedElement.h },
+                          ] as { key: 'x' | 'y' | 'w' | 'h'; label: string; val: number }[]
+                        ).map((dim) => (
+                          <label
+                            key={dim.key}
+                            className="flex items-center gap-1 px-1.5 h-7 rounded bg-subtle border border-border"
+                          >
+                            <span className="text-fg-subtle">{dim.label}</span>
+                            <input
+                              type="number"
+                              value={Math.round(dim.val)}
+                              onChange={(e) =>
+                                handleNumericGeometryChange(
+                                  selectedElement.id,
+                                  dim.key,
+                                  Number(e.target.value)
+                                )
+                              }
+                              className="w-11 bg-transparent text-fg outline-none tabular-nums"
+                            />
+                          </label>
+                        ))}
+                      </div>
                     </div>
 
+                    {/* Center: Typography Override + Font Scale + Alignment + Radius */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <select
+                        value={selectedElement.headingFontOverride || ''}
+                        onChange={(e) => {
+                          const v = e.target.value || undefined;
+                          handlePatchElement(selectedElement.id, {
+                            headingFontOverride: v,
+                            bodyFontOverride: v,
+                          });
+                        }}
+                        title="Per-Element Font Override"
+                        className="h-7 px-2 rounded bg-subtle border border-border text-[11.5px] text-fg outline-none max-w-[140px]"
+                      >
+                        <option value="">Deck Font</option>
+                        {elementFontChoices.map((font) => (
+                          <option key={font} value={font}>
+                            {font}
+                          </option>
+                        ))}
+                      </select>
+
+                      {/* Font Scale Stepper */}
+                      <div className="flex items-center h-7 rounded bg-subtle border border-border px-0.5">
+                        <button
+                          type="button"
+                          title="Decrease Element Font Size"
+                          onClick={() =>
+                            handlePatchElement(selectedElement.id, {
+                              fontScale: Number(
+                                clamp((selectedElement.fontScale ?? 1) - 0.1, 0.6, 1.8).toFixed(2)
+                              ),
+                            })
+                          }
+                          className="h-6 px-1.5 text-[11px] font-medium text-fg-muted hover:text-fg rounded"
+                        >
+                          A-
+                        </button>
+                        <button
+                          type="button"
+                          title="Reset Element Font Scale"
+                          onClick={() =>
+                            handlePatchElement(selectedElement.id, { fontScale: 1 })
+                          }
+                          className="h-6 px-1 font-studio-mono text-[10.5px] tabular-nums text-fg"
+                        >
+                          {Math.round((selectedElement.fontScale ?? 1) * 100)}%
+                        </button>
+                        <button
+                          type="button"
+                          title="Increase Element Font Size"
+                          onClick={() =>
+                            handlePatchElement(selectedElement.id, {
+                              fontScale: Number(
+                                clamp((selectedElement.fontScale ?? 1) + 0.1, 0.6, 1.8).toFixed(2)
+                              ),
+                            })
+                          }
+                          className="h-6 px-1.5 text-[11px] font-medium text-fg-muted hover:text-fg rounded"
+                        >
+                          A+
+                        </button>
+                      </div>
+
+                      {/* Text Alignment */}
+                      <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                        {(
+                          [
+                            { id: 'left', Icon: AlignLeft },
+                            { id: 'center', Icon: AlignCenter },
+                            { id: 'right', Icon: AlignRight },
+                          ] as const
+                        ).map(({ id, Icon }) => {
+                          const active = (selectedElement.align || 'left') === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              title={`Align ${id}`}
+                              onClick={() => handlePatchElement(selectedElement.id, { align: id })}
+                              className={`h-6 w-6 flex items-center justify-center rounded transition-colors ${
+                                active
+                                  ? 'bg-surface text-fg shadow-xs'
+                                  : 'text-fg-muted hover:text-fg'
+                              }`}
+                            >
+                              <Icon className="w-3.5 h-3.5" />
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Corner Radius */}
+                      <label
+                        title="Element Corner Radius (px)"
+                        className="flex items-center gap-1 px-1.5 h-7 rounded bg-subtle border border-border font-studio-mono text-[11px]"
+                      >
+                        <span className="text-fg-subtle">R</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={48}
+                          value={
+                            selectedElement.cornerRadiusOverride !== undefined
+                              ? selectedElement.cornerRadiusOverride
+                              : activeSlide.dna.cornerRadius
+                          }
+                          onChange={(e) =>
+                            handlePatchElement(selectedElement.id, {
+                              cornerRadiusOverride: clamp(Number(e.target.value) || 0, 0, 48),
+                            })
+                          }
+                          className="w-9 bg-transparent text-fg outline-none tabular-nums"
+                        />
+                      </label>
+                    </div>
+
+                    {/* Right: Container Fill + Duplicate + Delete */}
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11.5px] text-fg-subtle mr-1">Container Fill:</span>
                       {(
                         [
                           { value: 'surface', label: 'Surface' },
@@ -1626,7 +2009,7 @@ export default function App() {
                           key={opt.value}
                           type="button"
                           onClick={() => handleUpdateElementFill(selectedElement.id, opt.value)}
-                          className={`px-2 py-1 text-[11px] font-medium rounded transition-colors ${
+                          className={`h-7 px-2 text-[11px] font-medium rounded transition-colors ${
                             selectedElement.fillType === opt.value
                               ? 'bg-inverse text-inverse-fg'
                               : 'bg-subtle text-fg-muted hover:bg-muted hover:text-fg'
@@ -1635,6 +2018,26 @@ export default function App() {
                           {opt.label}
                         </button>
                       ))}
+
+                      <div className="h-4 w-px bg-border mx-0.5" />
+
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicateElement(selectedElement.id)}
+                        title="Duplicate Element (Cmd/Ctrl+D)"
+                        className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-fg hover:bg-muted transition-colors"
+                      >
+                        <CopyPlus className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={activeSlide.elements.length <= 1}
+                        onClick={() => handleDeleteElement(selectedElement.id)}
+                        title="Delete Element (Delete)"
+                        className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-red-500 hover:bg-muted disabled:opacity-35 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                 )}
@@ -1663,6 +2066,18 @@ export default function App() {
         <AiDeckCompiler
           deckDNA={deckDNA}
           onApplyCompiledDeck={handleApplyCompiledDeck}
+        />
+      )}
+
+      {/* FULLSCREEN LIVE PRESENTATION OVERLAY */}
+      {isPresenting && (
+        <LivePresentation
+          slides={slides}
+          initialSlideId={activeSlide.id}
+          onClose={(lastSlideId) => {
+            setActiveSlideId(lastSlideId);
+            setIsPresenting(false);
+          }}
         />
       )}
     </div>

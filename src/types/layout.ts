@@ -387,6 +387,12 @@ export interface LayoutElement {
   fillType: ElementFillType;
   weightScore: number;
   align?: 'left' | 'center' | 'right';
+  /** Per-element live editor overrides */
+  fontScale?: number;
+  headingFontOverride?: string;
+  bodyFontOverride?: string;
+  textColorOverride?: string;
+  cornerRadiusOverride?: number;
   content: ElementContent;
 }
 

@@ -75,7 +75,9 @@ function addNativeContainerShape(
 ) {
   const { dna } = slide;
   const { palette } = dna;
-  const useRounded = dna.cornerRadius > 0;
+  const elRadius =
+    el.cornerRadiusOverride !== undefined ? el.cornerRadiusOverride : dna.cornerRadius;
+  const useRounded = elRadius > 0;
   const shapeType = useRounded ? pptx.ShapeType.roundRect : pptx.ShapeType.rect;
 
   const opts: PptxGenJS.ShapeProps = {
@@ -87,7 +89,7 @@ function addNativeContainerShape(
   };
 
   if (useRounded) {
-    opts.rectRadius = computeRectRadiusFraction(dna.cornerRadius, el.w, el.h);
+    opts.rectRadius = computeRectRadiusFraction(elRadius, el.w, el.h);
   }
 
   if (dna.surfaceStyle === 'outlined' || dna.surfaceStyle === 'elevated' || el.fillType === 'media') {
@@ -136,7 +138,19 @@ export async function exportSlidesToPptx(
     pptxSlide.background = { color: cleanHex(palette.background) };
 
     for (const el of elements) {
-      const colors = resolveFillAndText(el.fillType, palette);
+      const fScale = el.fontScale ?? 1;
+      const toPt = (px: number) => Math.max(8, Math.round(px * fScale * 0.5));
+      const dna = {
+        ...slide.dna,
+        headingFont: el.headingFontOverride || slide.dna.headingFont,
+        bodyFont: el.bodyFontOverride || slide.dna.bodyFont,
+      };
+      const baseColors = resolveFillAndText(el.fillType, palette);
+      const colors = {
+        ...baseColors,
+        text: el.textColorOverride || baseColors.text,
+        muted: el.textColorOverride || baseColors.muted,
+      };
       const padX = Math.round(Math.min(52, Math.max(24, el.w * 0.065)));
       const padY = Math.round(Math.min(44, Math.max(20, el.h * 0.08)));
       const innerX = el.fillType === 'none' ? el.x : el.x + padX;

@@ -27,6 +27,11 @@ export function snap8(val: number): number {
   return Math.round(val / 8) * 8;
 }
 
+/** Clamp a numeric value cleanly between min and max */
+export function clamp(val: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, val));
+}
+
 /** Returns primary split ratio (0..1) corresponding to the chosen proportion system */
 export function getPrimarySplitRatio(system: ProportionSystem): number {
   switch (system) {

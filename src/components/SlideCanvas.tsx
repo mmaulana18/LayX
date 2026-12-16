@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ElementContent,
   ElementFillType,
@@ -6,20 +6,53 @@ import {
   LayoutElement,
   PaletteTokens,
 } from '../types/layout';
-import { CANVAS_H, CANVAS_W } from '../engine/mathUtils';
-import { computeAdaptiveFontSize, getModularTypeScale, loadGoogleFont } from '../engine/typographyEngine';
+import { CANVAS_H, CANVAS_W, clamp } from '../engine/mathUtils';
+import {
+  computeAdaptiveFontSize as rawComputeAdaptiveFontSize,
+  getModularTypeScale,
+  loadGoogleFont,
+} from '../engine/typographyEngine';
 import { contrastRatio } from '../engine/colorEngine';
+import {
+  findSwapTargetId,
+  ResizeHandle,
+  solveElementFreeMove,
+  solveElementResize,
+  swapElementBounds,
+} from '../engine/autoLayoutSolver';
 
 interface SlideCanvasProps {
   slide: GeneratedSlide;
   showXRay?: boolean;
   interactive?: boolean;
   fitContainer?: boolean;
+  frameless?: boolean;
+  zoom?: number;
+  onZoomChange?: (nextZoom: number) => void;
+  fixAutoLayout?: boolean;
   selectedElementId?: string | null;
   onSelectElement?: (id: string | null) => void;
   onUpdateElementContent?: (elementId: string, patch: Partial<ElementContent>) => void;
+  onElementsChange?: (nextElements: LayoutElement[]) => void;
+  onStartHistoryBatch?: () => void;
   className?: string;
 }
+
+const RESIZE_HANDLES: {
+  id: ResizeHandle;
+  leftPct: number;
+  topPct: number;
+  cursor: string;
+}[] = [
+  { id: 'nw', leftPct: 0, topPct: 0, cursor: 'nwse-resize' },
+  { id: 'n', leftPct: 50, topPct: 0, cursor: 'ns-resize' },
+  { id: 'ne', leftPct: 100, topPct: 0, cursor: 'nesw-resize' },
+  { id: 'e', leftPct: 100, topPct: 50, cursor: 'ew-resize' },
+  { id: 'se', leftPct: 100, topPct: 100, cursor: 'nwse-resize' },
+  { id: 's', leftPct: 50, topPct: 100, cursor: 'ns-resize' },
+  { id: 'sw', leftPct: 0, topPct: 100, cursor: 'nesw-resize' },
+  { id: 'w', leftPct: 0, topPct: 50, cursor: 'ew-resize' },
+];
 
 function resolveElementColors(fillType: ElementFillType, palette: PaletteTokens) {
   switch (fillType) {
@@ -106,30 +139,82 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   showXRay = false,
   interactive = false,
   fitContainer = false,
+  frameless = false,
+  zoom = 1,
+  onZoomChange,
+  fixAutoLayout = true,
   selectedElementId = null,
   onSelectElement,
   onUpdateElementContent,
+  onElementsChange,
+  onStartHistoryBatch,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(0.5);
+  const [fitScale, setFitScale] = useState(0.5);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isSpaceHeld, setIsSpaceHeld] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
+
+  // Live interaction feedback states
+  const [activeAction, setActiveAction] = useState<'idle' | 'resizing' | 'moving'>('idle');
+  const [coupledIds, setCoupledIds] = useState<string[]>([]);
+  const [swapTargetId, setSwapTargetId] = useState<string | null>(null);
+  const [dragGhostOffset, setDragGhostOffset] = useState<{ id: string; dx: number; dy: number } | null>(
+    null
+  );
 
   const { dna, elements, guides } = slide;
   const { palette } = dna;
   const typeScale = getModularTypeScale(dna.typeScale);
 
+  const effectiveZoom = fitContainer ? clamp(zoom, 0.35, 3.0) : 1;
+  const effectiveScale = fitScale * effectiveZoom;
+
+  // Keep latest values accessible in window pointer listeners without rebinding
+  const latestRef = useRef({
+    elements,
+    effectiveScale,
+    effectiveZoom,
+    fixAutoLayout,
+    gutter: dna.gutter,
+    margin: dna.margin,
+    onElementsChange,
+    onStartHistoryBatch,
+    onZoomChange,
+    pan,
+  });
+  latestRef.current = {
+    elements,
+    effectiveScale,
+    effectiveZoom,
+    fixAutoLayout,
+    gutter: dna.gutter,
+    margin: dna.margin,
+    onElementsChange,
+    onStartHistoryBatch,
+    onZoomChange,
+    pan,
+  };
+
+  // Preload deck fonts + any per-element overridden Google fonts
   useEffect(() => {
     loadGoogleFont(dna.headingFont);
     loadGoogleFont(dna.bodyFont);
-  }, [dna.headingFont, dna.bodyFont]);
+    elements.forEach((el) => {
+      if (el.headingFontOverride) loadGoogleFont(el.headingFontOverride);
+      if (el.bodyFontOverride) loadGoogleFont(el.bodyFontOverride);
+    });
+  }, [dna.headingFont, dna.bodyFont, elements]);
 
+  // Fit-to-container observer
   useEffect(() => {
     const node = containerRef.current;
     if (!node) return;
     const updateScale = () => {
       const rect = node.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setScale(Math.min(rect.width / CANVAS_W, rect.height / CANVAS_H));
+        setFitScale(Math.min(rect.width / CANVAS_W, rect.height / CANVAS_H));
       }
     };
     updateScale();
@@ -137,6 +222,220 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     ro.observe(node);
     return () => ro.disconnect();
   }, []);
+
+  // Reset pan automatically when zoomed back to Fit (<= 1.01)
+  useEffect(() => {
+    if (effectiveZoom <= 1.01) {
+      setPan({ x: 0, y: 0 });
+    }
+  }, [effectiveZoom]);
+
+  // Trackpad pinch zoom (Ctrl/Cmd + wheel) & two-finger pan when zoomed in
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!node || !interactive || !fitContainer) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const factor = Math.exp(-e.deltaY * 0.0045);
+        const nextZoom = Number(clamp(latestRef.current.effectiveZoom * factor, 0.35, 3.0).toFixed(3));
+        latestRef.current.onZoomChange?.(nextZoom);
+        return;
+      }
+
+      if (latestRef.current.effectiveZoom > 1.01) {
+        e.preventDefault();
+        setPan((prev) => ({
+          x: clamp(prev.x - e.deltaX, -1400, 1400),
+          y: clamp(prev.y - e.deltaY, -900, 900),
+        }));
+      }
+    };
+
+    node.addEventListener('wheel', handleWheel, { passive: false });
+    return () => node.removeEventListener('wheel', handleWheel);
+  }, [interactive, fitContainer]);
+
+  // Hold Space while zoomed in to activate Hand Pan cursor
+  useEffect(() => {
+    if (!interactive || !fitContainer) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.code === 'Space' && latestRef.current.effectiveZoom > 1.01) {
+        e.preventDefault();
+        setIsSpaceHeld(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setIsSpaceHeld(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [interactive, fitContainer]);
+
+  // Pan stage via Space+Drag, Middle-Mouse Drag, or Alt+Drag
+  const handleStagePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!interactive || !fitContainer) return;
+      const shouldPan = e.button === 1 || (e.button === 0 && (isSpaceHeld || e.altKey));
+      if (!shouldPan) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      setIsPanning(true);
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const originPan = { ...latestRef.current.pan };
+
+      const onMove = (ev: PointerEvent) => {
+        setPan({
+          x: clamp(originPan.x + (ev.clientX - startX), -1400, 1400),
+          y: clamp(originPan.y + (ev.clientY - startY), -900, 900),
+        });
+      };
+      const onUp = () => {
+        setIsPanning(false);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [fitContainer, interactive, isSpaceHeld]
+  );
+
+  // 8-Handle Resize with Elastic Auto-Layout Coupling
+  const handleResizePointerDown = useCallback(
+    (e: React.PointerEvent, el: LayoutElement, handle: ResizeHandle) => {
+      if (!interactive || !latestRef.current.onElementsChange) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onSelectElement?.(el.id);
+
+      const startClientX = e.clientX;
+      const startClientY = e.clientY;
+      const baseElements = latestRef.current.elements.map((item) => ({ ...item }));
+      let startedHistory = false;
+
+      setActiveAction('resizing');
+
+      const onMove = (ev: PointerEvent) => {
+        const sc = latestRef.current.effectiveScale || 0.5;
+        const dx = (ev.clientX - startClientX) / sc;
+        const dy = (ev.clientY - startClientY) / sc;
+        if (!startedHistory && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) {
+          startedHistory = true;
+          latestRef.current.onStartHistoryBatch?.();
+        }
+        const res = solveElementResize(baseElements, el.id, handle, dx, dy, {
+          fixAutoLayout: latestRef.current.fixAutoLayout,
+          gutter: latestRef.current.gutter,
+          margin: latestRef.current.margin,
+          snap: 4,
+        });
+        setCoupledIds(res.coupledIds);
+        latestRef.current.onElementsChange?.(res.elements);
+      };
+
+      const onUp = () => {
+        setActiveAction('idle');
+        setCoupledIds([]);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [interactive, onSelectElement]
+  );
+
+  // Direct Drag-to-Move (Freeform) or Drag-to-Swap Slot (Fix Auto Layout ON)
+  const handleElementPointerDown = useCallback(
+    (e: React.PointerEvent, el: LayoutElement) => {
+      if (!interactive || !latestRef.current.onElementsChange) return;
+      if (e.button !== 0 || isSpaceHeld || e.altKey) return;
+
+      // Never hijack clicks inside inline-editable text nodes
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[contenteditable="true"]')) {
+        return;
+      }
+
+      e.stopPropagation();
+      onSelectElement?.(el.id);
+
+      const startClientX = e.clientX;
+      const startClientY = e.clientY;
+      const baseElements = latestRef.current.elements.map((item) => ({ ...item }));
+      let dragging = false;
+      let startedHistory = false;
+      let activeSwapTarget: string | null = null;
+
+      const onMove = (ev: PointerEvent) => {
+        const dist = Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY);
+        if (!dragging && dist < 5) return;
+
+        if (!dragging) {
+          dragging = true;
+          setActiveAction('moving');
+        }
+
+        const sc = latestRef.current.effectiveScale || 0.5;
+        const dx = (ev.clientX - startClientX) / sc;
+        const dy = (ev.clientY - startClientY) / sc;
+
+        if (!latestRef.current.fixAutoLayout) {
+          if (!startedHistory) {
+            startedHistory = true;
+            latestRef.current.onStartHistoryBatch?.();
+          }
+          const next = solveElementFreeMove(baseElements, el.id, dx, dy, 8);
+          latestRef.current.onElementsChange?.(next);
+        } else {
+          // Elastic Swap-Slot drag in Fix Auto Layout mode
+          setDragGhostOffset({ id: el.id, dx, dy });
+          const centerCanvasX = el.x + el.w / 2 + dx;
+          const centerCanvasY = el.y + el.h / 2 + dy;
+          activeSwapTarget = findSwapTargetId(baseElements, el.id, centerCanvasX, centerCanvasY);
+          setSwapTargetId(activeSwapTarget);
+        }
+      };
+
+      const onUp = () => {
+        if (dragging && latestRef.current.fixAutoLayout && activeSwapTarget) {
+          latestRef.current.onStartHistoryBatch?.();
+          const swapped = swapElementBounds(baseElements, el.id, activeSwapTarget);
+          latestRef.current.onElementsChange?.(swapped);
+        }
+        setActiveAction('idle');
+        setSwapTargetId(null);
+        setDragGhostOffset(null);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [interactive, isSpaceHeld, onSelectElement]
+  );
 
   const editableProps = (
     elId: string,
@@ -147,9 +446,20 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     return {
       contentEditable: true,
       suppressContentEditableWarning: true,
+      onPointerDown: (e) => {
+        if (isSpaceHeld || e.altKey || e.button === 1) return;
+        e.stopPropagation();
+        onSelectElement?.(elId);
+      },
       onClick: (e) => {
         e.stopPropagation();
         onSelectElement?.(elId);
+      },
+      onKeyDown: (e) => {
+        if (e.key === 'Escape') {
+          e.currentTarget.blur();
+        }
+        e.stopPropagation();
       },
       onBlur: (e) => {
         const nextText = (e.currentTarget.textContent || '').trim();
@@ -157,12 +467,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           onUpdateElementContent(elId, { [field]: nextText });
         }
       },
-      className: 'outline-none focus:ring-2 focus:ring-[#2563EB]/60 rounded-sm cursor-text',
+      className:
+        'outline-none focus:ring-2 focus:ring-[#2563EB]/60 focus:bg-[#2563EB]/5 rounded-sm cursor-text select-text',
     };
   };
 
   const renderElementInner = (el: LayoutElement) => {
     const colors = resolveElementColors(el.fillType, palette);
+    const fScale = el.fontScale ?? 1;
+    const computeAdaptiveFontSize = (
+      opts: Parameters<typeof rawComputeAdaptiveFontSize>[0]
+    ): number => Math.max(12, Math.round(rawComputeAdaptiveFontSize(opts) * fScale));
+
     const padX = Math.round(Math.min(52, Math.max(24, el.w * 0.065)));
     const padY = Math.round(Math.min(44, Math.max(20, el.h * 0.08)));
     const alignClass =
@@ -172,25 +488,30 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         ? 'items-end text-right'
         : 'items-start text-left';
 
+    const activeHeadingFont = el.headingFontOverride || dna.headingFont;
+    const activeBodyFont = el.bodyFontOverride || dna.bodyFont;
+    const activeTextColor = el.textColorOverride || colors.text;
+    const activeMutedColor = el.textColorOverride || colors.muted;
+
     const headingStyle: React.CSSProperties = {
-      fontFamily: `'${dna.headingFont}', sans-serif`,
-      color: colors.text,
+      fontFamily: `'${activeHeadingFont}', sans-serif`,
+      color: activeTextColor,
       lineHeight: 1.12,
       letterSpacing: '-0.02em',
     };
 
     const bodyStyle: React.CSSProperties = {
-      fontFamily: `'${dna.bodyFont}', sans-serif`,
-      color: colors.muted,
+      fontFamily: `'${activeBodyFont}', sans-serif`,
+      color: activeMutedColor,
       opacity: colors.mutedOpacity,
       lineHeight: 1.48,
     };
 
     const eyebrowStyle: React.CSSProperties = {
-      fontFamily: `'${dna.bodyFont}', sans-serif`,
-      color: el.fillType === 'accent' ? colors.text : colors.accent,
+      fontFamily: `'${activeBodyFont}', sans-serif`,
+      color: el.textColorOverride || (el.fillType === 'accent' ? colors.text : colors.accent),
       opacity: el.fillType === 'accent' ? 0.82 : 1,
-      fontSize: `${Math.max(15, Math.min(20, typeScale.eyebrow))}px`,
+      fontSize: `${Math.round(Math.max(15, Math.min(20, typeScale.eyebrow)) * fScale)}px`,
       fontWeight: 600,
       letterSpacing: '0.08em',
     };
@@ -2024,13 +2345,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       maxPx: 42,
       maxLines: 2,
     });
-    const cardBodySize = el.h < 260 ? 18 : 22;
+    const cardBodySize = Math.max(13, Math.round((el.h < 260 ? 18 : 22) * fScale));
     return (
       <div
-        className="w-full h-full flex flex-col justify-between"
+        className={`w-full h-full flex flex-col justify-between ${alignClass}`}
         style={{ padding: `${padY}px ${padX}px` }}
       >
-        <div className="flex flex-col gap-3">
+        <div className={`flex flex-col gap-3 w-full ${alignClass}`}>
           {el.content.eyebrow && (
             <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
               {el.content.eyebrow}
@@ -2055,32 +2376,57 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     );
   };
 
-  const fittedW = Math.max(160, Math.floor(CANVAS_W * scale));
-  const fittedH = Math.max(90, Math.floor(CANVAS_H * scale));
+  const fittedW = Math.max(160, Math.floor(CANVAS_W * effectiveScale));
+  const fittedH = Math.max(90, Math.floor(CANVAS_H * effectiveScale));
+  const selectedEl = interactive
+    ? elements.find((item) => item.id === selectedElementId) || null
+    : null;
+  // Keep selection handles crisp ~10px on screen at any zoom level
+  const invScale = clamp(1 / Math.max(effectiveScale, 0.2), 0.7, 3.2);
+  const handleSize = Math.round(11 * invScale);
+  const strokeW = Math.max(2, Math.round(2 * invScale));
 
   return (
     <div
       ref={containerRef}
+      onPointerDown={handleStagePointerDown}
       className={
         fitContainer
-          ? `relative w-full h-full flex items-center justify-center select-none ${className}`
+          ? `relative w-full h-full flex items-center justify-center overflow-hidden select-none ${
+              isPanning
+                ? 'cursor-grabbing'
+                : isSpaceHeld
+                ? 'cursor-grab'
+                : ''
+            } ${className}`
           : `relative w-full aspect-video overflow-hidden select-none ${className}`
       }
-      onClick={() => interactive && onSelectElement?.(null)}
+      onClick={() => interactive && !isPanning && onSelectElement?.(null)}
     >
       <div
         className={
           fitContainer
-            ? 'relative overflow-hidden rounded-md border border-[#D8DCE3] shadow-[0_12px_36px_rgba(17,19,21,0.08)] bg-white'
+            ? frameless
+              ? 'relative overflow-hidden shrink-0'
+              : 'relative overflow-hidden shrink-0 rounded-md border border-[#D8DCE3] shadow-[0_12px_36px_rgba(17,19,21,0.08)] bg-white'
             : 'relative w-full h-full overflow-hidden'
         }
-        style={fitContainer ? { width: `${fittedW}px`, height: `${fittedH}px` } : undefined}
+        style={
+          fitContainer
+            ? {
+                width: `${fittedW}px`,
+                height: `${fittedH}px`,
+                transform:
+                  pan.x !== 0 || pan.y !== 0 ? `translate3d(${pan.x}px, ${pan.y}px, 0)` : undefined,
+              }
+            : undefined
+        }
       >
         <div
           style={{
             width: `${CANVAS_W}px`,
             height: `${CANVAS_H}px`,
-            transform: `scale(${scale})`,
+            transform: `scale(${effectiveScale})`,
             transformOrigin: 'top left',
             backgroundColor: palette.background,
             position: 'absolute',
@@ -2091,7 +2437,15 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         {/* Slide Elements */}
         {elements.map((el) => {
           const colors = resolveElementColors(el.fillType, palette);
-          const isSelected = interactive && selectedElementId === el.id;
+          const isCoupled = coupledIds.includes(el.id);
+          const isSwapTarget = swapTargetId === el.id;
+          const isGhostDragging = dragGhostOffset?.id === el.id;
+          const radius =
+            el.fillType === 'none'
+              ? 0
+              : el.cornerRadiusOverride !== undefined
+              ? el.cornerRadiusOverride
+              : dna.cornerRadius;
 
           const borderStyle =
             el.fillType === 'none'
@@ -2114,6 +2468,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           return (
             <div
               key={el.id}
+              onPointerDown={(e) => handleElementPointerDown(e, el)}
               onClick={(e) => {
                 if (!interactive) return;
                 e.stopPropagation();
@@ -2126,19 +2481,91 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 width: `${el.w}px`,
                 height: `${el.h}px`,
                 backgroundColor: colors.bg,
-                borderRadius: `${el.fillType === 'none' ? 0 : dna.cornerRadius}px`,
+                borderRadius: `${radius}px`,
                 border: borderStyle,
                 boxShadow: shadowStyle,
                 overflow: 'hidden',
-                outline: isSelected ? '3px solid #2563EB' : 'none',
-                outlineOffset: isSelected ? '3px' : '0px',
-                transition: 'outline-color 140ms ease',
+                cursor: interactive && !isSpaceHeld ? 'move' : 'default',
+                transform: isGhostDragging
+                  ? `translate3d(${dragGhostOffset.dx}px, ${dragGhostOffset.dy}px, 0)`
+                  : undefined,
+                opacity: isGhostDragging ? 0.78 : 1,
+                zIndex: isGhostDragging ? 25 : isSwapTarget ? 15 : 1,
+                outline: isSwapTarget
+                  ? `${strokeW * 1.5}px dashed #2563EB`
+                  : isCoupled
+                  ? `${strokeW}px dashed #0D9488`
+                  : 'none',
+                outlineOffset: isSwapTarget || isCoupled ? '2px' : '0px',
               }}
             >
               {renderElementInner(el)}
             </div>
           );
         })}
+
+        {/* INTERACTIVE SELECTION BOX + 8 RESIZE HANDLES OVERLAY */}
+        {interactive && selectedEl && !dragGhostOffset && (
+          <div
+            className="pointer-events-none"
+            style={{
+              position: 'absolute',
+              left: `${selectedEl.x}px`,
+              top: `${selectedEl.y}px`,
+              width: `${selectedEl.w}px`,
+              height: `${selectedEl.h}px`,
+              border: `${strokeW}px solid #2563EB`,
+              zIndex: 28,
+            }}
+          >
+            {/* Live Dimension & Auto-Layout Coupling Pill */}
+            {(activeAction !== 'idle' || coupledIds.length > 0) && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: `${-Math.round(34 * invScale)}px`,
+                  transform: 'translateX(-50%)',
+                  backgroundColor: '#111315',
+                  color: '#FFFFFF',
+                  fontSize: `${Math.round(12 * invScale)}px`,
+                  padding: `${Math.round(4 * invScale)}px ${Math.round(9 * invScale)}px`,
+                  borderRadius: `${Math.round(4 * invScale)}px`,
+                  whiteSpace: 'nowrap',
+                  fontFamily: 'IBM Plex Mono, monospace',
+                  fontWeight: 600,
+                }}
+              >
+                {selectedEl.w} × {selectedEl.h}
+                {coupledIds.length > 0 ? ` · Auto +${coupledIds.length}` : ''}
+              </div>
+            )}
+
+            {/* 8 Interactive Resize Handles */}
+            {onElementsChange &&
+              RESIZE_HANDLES.map((h) => (
+                <div
+                  key={h.id}
+                  onPointerDown={(e) => handleResizePointerDown(e, selectedEl, h.id)}
+                  title={`Resize (${h.id.toUpperCase()})`}
+                  className="pointer-events-auto"
+                  style={{
+                    position: 'absolute',
+                    left: `${h.leftPct}%`,
+                    top: `${h.topPct}%`,
+                    width: `${handleSize}px`,
+                    height: `${handleSize}px`,
+                    transform: 'translate(-50%, -50%)',
+                    backgroundColor: '#FFFFFF',
+                    border: `${Math.max(1.5, Math.round(1.8 * invScale))}px solid #2563EB`,
+                    borderRadius: `${Math.max(2, Math.round(2 * invScale))}px`,
+                    cursor: h.cursor,
+                    boxShadow: '0 1px 4px rgba(15,23,42,0.22)',
+                  }}
+                />
+              ))}
+          </div>
+        )}
 
         {/* DESIGN X-RAY OVERLAY */}
         {showXRay && (
