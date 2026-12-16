@@ -8,6 +8,7 @@ import {
 import { CANVAS_H, CANVAS_W } from './mathUtils';
 import { computeAdaptiveFontSize, getModularTypeScale } from './typographyEngine';
 import { contrastRatio } from './colorEngine';
+import { applyTextCase, resolveElementDisplayContent } from './colorSpecimenEngine';
 
 const SLIDE_W_IN = 13.333;
 const SLIDE_H_IN = 7.5;
@@ -129,21 +130,26 @@ export async function exportSlidesToPptx(
   pptx.author = 'Modula Layout Studio';
 
   for (const slide of slides) {
-    const pptxSlide = pptx.addSlide();
-    const { dna, elements } = slide;
-    const { palette } = dna;
-    const typeScale = getModularTypeScale(dna.typeScale);
+    const rawSlide = pptx.addSlide();
+    const { dna: slideDna, elements } = slide;
+    const { palette } = slideDna;
+    const typeScale = getModularTypeScale(slideDna.typeScale);
+    const specimenActive = slide.specimenMode !== false;
 
     // 60% dominant slide background
-    pptxSlide.background = { color: cleanHex(palette.background) };
+    rawSlide.background = { color: cleanHex(palette.background) };
 
-    for (const el of elements) {
+    for (const rawEl of elements) {
+      const el: LayoutElement = {
+        ...rawEl,
+        content: resolveElementDisplayContent(rawEl, palette, specimenActive),
+      };
       const fScale = el.fontScale ?? 1;
       const toPt = (px: number) => Math.max(8, Math.round(px * fScale * 0.5));
       const dna = {
-        ...slide.dna,
-        headingFont: el.headingFontOverride || slide.dna.headingFont,
-        bodyFont: el.bodyFontOverride || slide.dna.bodyFont,
+        ...slideDna,
+        headingFont: el.headingFontOverride || slideDna.headingFont,
+        bodyFont: el.bodyFontOverride || slideDna.bodyFont,
       };
       const baseColors = resolveFillAndText(el.fillType, palette);
       const colors = {
@@ -151,6 +157,51 @@ export async function exportSlidesToPptx(
         text: el.textColorOverride || baseColors.text,
         muted: el.textColorOverride || baseColors.muted,
       };
+
+      // Per-element wrapped addText applying case, weight, italic, underline, tracking & leading
+      const pptxSlide = {
+        addShape: rawSlide.addShape.bind(rawSlide),
+        addText: (text: string | PptxGenJS.TextProps[], opts?: PptxGenJS.TextPropsOptions) => {
+          const transformStr = (s: string) => {
+            const trimmed = s.trim();
+            if (trimmed.startsWith('#') && trimmed.length <= 9) return s.toUpperCase();
+            return el.textTransform && el.textTransform !== 'none'
+              ? applyTextCase(s, el.textTransform)
+              : s;
+          };
+          const nextText =
+            typeof text === 'string'
+              ? transformStr(text)
+              : text.map((run) => ({
+                  ...run,
+                  text: run.text ? transformStr(run.text) : run.text,
+                }));
+          const isHexStr =
+            typeof text === 'string' && text.trim().startsWith('#') && text.trim().length <= 9;
+          const nextOpts: PptxGenJS.TextPropsOptions = {
+            ...opts,
+            fontFace: isHexStr ? 'IBM Plex Mono' : opts?.fontFace,
+            bold:
+              el.fontWeightOverride === 'bold'
+                ? true
+                : el.fontWeightOverride === 'normal'
+                ? false
+                : opts?.bold,
+            italic: el.fontStyleOverride === 'italic' ? true : opts?.italic,
+            underline:
+              el.textDecorationOverride === 'underline'
+                ? { style: 'sng' }
+                : opts?.underline,
+            charSpacing:
+              el.letterSpacingOverride !== undefined
+                ? Math.round(el.letterSpacingOverride * 12)
+                : opts?.charSpacing,
+            lineSpacingMultiple: el.lineHeightOverride ?? opts?.lineSpacingMultiple,
+          };
+          return rawSlide.addText(nextText, nextOpts);
+        },
+      } as PptxGenJS.Slide;
+
       const padX = Math.round(Math.min(52, Math.max(24, el.w * 0.065)));
       const padY = Math.round(Math.min(44, Math.max(20, el.h * 0.08)));
       const innerX = el.fillType === 'none' ? el.x : el.x + padX;
@@ -161,7 +212,7 @@ export async function exportSlidesToPptx(
 
       // 1. Native background container shape (when filled)
       if (colors.bg) {
-        addNativeContainerShape(pptx, pptxSlide, el, slide, colors.bg);
+        addNativeContainerShape(pptx, rawSlide, el, slide, colors.bg);
       }
 
       // 2. Role-specific native editable shapes & text boxes

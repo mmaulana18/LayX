@@ -38,6 +38,8 @@ export type BentoHeaderPlacement = 'top' | 'left' | 'none';
 
 export type TypeScaleRatio = 1.25 | 1.333;
 
+export type TextCaseMode = 'none' | 'uppercase' | 'lowercase' | 'capitalize';
+
 export type ColorMode = 'auto' | 'custom';
 
 export type ElementTier = 'header' | 'hero' | 'secondary' | 'micro' | 'connector';
@@ -393,6 +395,14 @@ export interface LayoutElement {
   bodyFontOverride?: string;
   textColorOverride?: string;
   cornerRadiusOverride?: number;
+  textTransform?: TextCaseMode;
+  fontWeightOverride?: 'normal' | 'medium' | 'bold';
+  fontStyleOverride?: 'normal' | 'italic';
+  textDecorationOverride?: 'none' | 'underline';
+  letterSpacingOverride?: number; // em units
+  lineHeightOverride?: number;
+  /** Fields manually edited by user (protected from live Color Specimen sync) */
+  editedFields?: (keyof ElementContent)[];
   content: ElementContent;
 }
 
@@ -424,6 +434,8 @@ export interface GeneratedSlide {
   focalPreference: FocalPreference;
   contextSpec: ContextSpec;
   overrideDNA: boolean;
+  /** When true, unedited box copy dynamically shows #HEX phase, Color Name title, and Color Description */
+  specimenMode?: boolean;
   dna: VisualDNA;
   elements: LayoutElement[];
   guides: GuideOverlayData;

@@ -211,3 +211,30 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Per-element live typography formatting overrides on SlideCanvas */
+[data-el-case='uppercase'] *:not([data-hex-code='true']) {
+  text-transform: uppercase !important;
+}
+[data-el-case='lowercase'] *:not([data-hex-code='true']) {
+  text-transform: lowercase !important;
+}
+[data-el-case='capitalize'] *:not([data-hex-code='true']) {
+  text-transform: capitalize !important;
+}
+[data-el-fw='normal'] * {
+  font-weight: 400 !important;
+}
+[data-el-fw='medium'] * {
+  font-weight: 500 !important;
+}
+[data-el-fw='bold'] * {
+  font-weight: 700 !important;
+}
+[data-el-italic='true'] * {
+  font-style: italic !important;
+}
+[data-el-underline='true'] * {
+  text-decoration: underline !important;
+}
+

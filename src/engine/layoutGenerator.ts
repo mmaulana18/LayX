@@ -196,6 +196,7 @@ export function generateUniqueSlide(
     focalPreference: params.focalPreference,
     contextSpec: structuredClone(params.contextSpec),
     overrideDNA,
+    specimenMode: !params.contextSpec.customTitle?.trim(),
     dna: structuredClone(params.dna),
     elements: chosen.elements,
     guides,

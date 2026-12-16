@@ -20,6 +20,7 @@ import {
   solveElementResize,
   swapElementBounds,
 } from '../engine/autoLayoutSolver';
+import { resolveElementDisplayContent } from '../engine/colorSpecimenEngine';
 
 interface SlideCanvasProps {
   slide: GeneratedSlide;
@@ -441,9 +442,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     elId: string,
     field: keyof ElementContent,
     currentVal?: string
-  ): React.HTMLAttributes<HTMLElement> => {
-    if (!interactive || !onUpdateElementContent) return {};
+  ): React.HTMLAttributes<HTMLElement> & { 'data-hex-code'?: string } => {
+    const hexAttr =
+      field === 'eyebrow' && currentVal?.startsWith('#') ? { 'data-hex-code': 'true' } : {};
+    if (!interactive || !onUpdateElementContent) return hexAttr;
     return {
+      ...hexAttr,
       contentEditable: true,
       suppressContentEditableWarning: true,
       onPointerDown: (e) => {
@@ -472,7 +476,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     };
   };
 
-  const renderElementInner = (el: LayoutElement) => {
+  const specimenActive = slide.specimenMode !== false;
+
+  const renderElementInner = (rawEl: LayoutElement) => {
+    const el: LayoutElement = {
+      ...rawEl,
+      content: resolveElementDisplayContent(rawEl, palette, specimenActive),
+    };
     const colors = resolveElementColors(el.fillType, palette);
     const fScale = el.fontScale ?? 1;
     const computeAdaptiveFontSize = (
@@ -492,28 +502,39 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     const activeBodyFont = el.bodyFontOverride || dna.bodyFont;
     const activeTextColor = el.textColorOverride || colors.text;
     const activeMutedColor = el.textColorOverride || colors.muted;
+    const isHexEyebrow =
+      specimenActive &&
+      !(el.editedFields || []).includes('eyebrow') &&
+      Boolean(el.content.eyebrow?.startsWith('#'));
 
     const headingStyle: React.CSSProperties = {
       fontFamily: `'${activeHeadingFont}', sans-serif`,
       color: activeTextColor,
-      lineHeight: 1.12,
-      letterSpacing: '-0.02em',
+      lineHeight: el.lineHeightOverride ?? 1.12,
+      letterSpacing:
+        el.letterSpacingOverride !== undefined ? `${el.letterSpacingOverride}em` : '-0.02em',
     };
 
     const bodyStyle: React.CSSProperties = {
       fontFamily: `'${activeBodyFont}', sans-serif`,
       color: activeMutedColor,
       opacity: colors.mutedOpacity,
-      lineHeight: 1.48,
+      lineHeight: el.lineHeightOverride ?? 1.48,
+      letterSpacing:
+        el.letterSpacingOverride !== undefined ? `${el.letterSpacingOverride}em` : undefined,
     };
 
     const eyebrowStyle: React.CSSProperties = {
-      fontFamily: `'${activeBodyFont}', sans-serif`,
+      fontFamily: isHexEyebrow
+        ? `'IBM Plex Mono', monospace`
+        : `'${activeBodyFont}', sans-serif`,
       color: el.textColorOverride || (el.fillType === 'accent' ? colors.text : colors.accent),
-      opacity: el.fillType === 'accent' ? 0.82 : 1,
+      opacity: el.fillType === 'accent' ? 0.85 : 1,
       fontSize: `${Math.round(Math.max(15, Math.min(20, typeScale.eyebrow)) * fScale)}px`,
       fontWeight: 600,
-      letterSpacing: '0.08em',
+      letterSpacing: isHexEyebrow ? '0.06em' : '0.08em',
+      fontVariantNumeric: 'tabular-nums',
+      textTransform: isHexEyebrow ? 'uppercase' : undefined,
     };
 
     // 1. HEADER BLOCK
@@ -2468,6 +2489,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           return (
             <div
               key={el.id}
+              data-el-case={el.textTransform && el.textTransform !== 'none' ? el.textTransform : undefined}
+              data-el-fw={el.fontWeightOverride || undefined}
+              data-el-italic={el.fontStyleOverride === 'italic' ? 'true' : undefined}
+              data-el-underline={el.textDecorationOverride === 'underline' ? 'true' : undefined}
               onPointerDown={(e) => handleElementPointerDown(e, el)}
               onClick={(e) => {
                 if (!interactive) return;

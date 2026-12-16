@@ -615,6 +615,7 @@ export function compileAiDeckOutput(rawText: string, fallbackDNA: VisualDNA): Co
     return {
       ...baseSlide,
       name: slideInput.title ? slideInput.title.slice(0, 34) : spec.name,
+      specimenMode: false,
       elements: hydratedElements,
     };
   });

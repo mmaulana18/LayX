@@ -6,6 +6,7 @@ import {
   VisualDNA,
 } from '../types/layout';
 import { CANVAS_H, CANVAS_W } from './mathUtils';
+import { applyTextCase, resolveElementDisplayContent } from './colorSpecimenEngine';
 
 function escXml(str: string): string {
   return String(str)
@@ -63,6 +64,8 @@ function baseSvgTextBlock(opts: {
   fontFamily: string;
   fontSize: number;
   fontWeight?: number | string;
+  fontStyle?: 'normal' | 'italic';
+  textDecoration?: 'none' | 'underline';
   fill: string;
   maxWidth: number;
   maxLines?: number;
@@ -81,6 +84,8 @@ function baseSvgTextBlock(opts: {
   const anchorAttr = opts.anchor ? ` text-anchor="${opts.anchor}"` : '';
   const lsAttr = opts.letterSpacing ? ` letter-spacing="${opts.letterSpacing}"` : '';
   const idAttr = opts.id ? ` id="${cleanLayerName(opts.id)}"` : '';
+  const fsAttr = opts.fontStyle === 'italic' ? ` font-style="italic"` : '';
+  const tdAttr = opts.textDecoration === 'underline' ? ` text-decoration="underline"` : '';
   const opAttr =
     opts.opacity !== undefined && opts.opacity < 1 ? ` fill-opacity="${opts.opacity}"` : '';
 
@@ -91,7 +96,7 @@ function baseSvgTextBlock(opts: {
     )
     .join('');
 
-  return `<text${idAttr} font-family="${escXml(opts.fontFamily)}" font-size="${opts.fontSize}" font-weight="${opts.fontWeight ?? 400}" fill="${opts.fill}"${opAttr}${anchorAttr}${lsAttr}>${tspans}</text>`;
+  return `<text${idAttr} font-family="${escXml(opts.fontFamily)}" font-size="${opts.fontSize}" font-weight="${opts.fontWeight ?? 400}"${fsAttr}${tdAttr} fill="${opts.fill}"${opAttr}${anchorAttr}${lsAttr}>${tspans}</text>`;
 }
 
 function resolveColors(fillType: LayoutElement['fillType'], p: PaletteTokens) {
@@ -214,18 +219,51 @@ function renderPhoneFrameSvg(
   return parts.join('');
 }
 
-function renderElementSvg(el: LayoutElement, slide: GeneratedSlide, orderIdx: number): string {
+function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx: number): string {
   const { palette, surfaceStyle } = slide.dna;
+  const specimenActive = slide.specimenMode !== false;
+  const el: LayoutElement = {
+    ...rawEl,
+    content: resolveElementDisplayContent(rawEl, palette, specimenActive),
+  };
   const headingFont = el.headingFontOverride || slide.dna.headingFont;
   const bodyFont = el.bodyFontOverride || slide.dna.bodyFont;
   const cornerRadius =
     el.cornerRadiusOverride !== undefined ? el.cornerRadiusOverride : slide.dna.cornerRadius;
   const fScale = el.fontScale ?? 1;
-  const svgTextBlock = (opts: Parameters<typeof baseSvgTextBlock>[0]) =>
-    baseSvgTextBlock({
+  const weightMap =
+    el.fontWeightOverride === 'bold'
+      ? 700
+      : el.fontWeightOverride === 'medium'
+      ? 500
+      : el.fontWeightOverride === 'normal'
+      ? 400
+      : undefined;
+
+  const svgTextBlock = (opts: Parameters<typeof baseSvgTextBlock>[0]) => {
+    const isHexTag = opts.text.trim().startsWith('#') && opts.text.trim().length <= 9;
+    const formattedText = isHexTag
+      ? opts.text.toUpperCase()
+      : el.textTransform && el.textTransform !== 'none'
+      ? applyTextCase(opts.text, el.textTransform)
+      : opts.text;
+    const scaledSize = Math.max(11, Math.round(opts.fontSize * fScale));
+    return baseSvgTextBlock({
       ...opts,
-      fontSize: Math.max(11, Math.round(opts.fontSize * fScale)),
+      text: formattedText,
+      uppercase: isHexTag ? true : el.textTransform ? false : opts.uppercase,
+      fontFamily: isHexTag ? 'IBM Plex Mono' : opts.fontFamily,
+      fontSize: scaledSize,
+      fontWeight: weightMap ?? opts.fontWeight,
+      fontStyle: el.fontStyleOverride ?? opts.fontStyle,
+      textDecoration: el.textDecorationOverride ?? opts.textDecoration,
+      letterSpacing:
+        el.letterSpacingOverride !== undefined
+          ? Number((el.letterSpacingOverride * scaledSize).toFixed(2))
+          : opts.letterSpacing,
+      lineHeight: el.lineHeightOverride ?? opts.lineHeight,
     });
+  };
   const resolved = resolveColors(el.fillType, palette);
   const bg = resolved.bg;
   const fg = el.textColorOverride || resolved.fg;

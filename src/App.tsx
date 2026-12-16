@@ -30,6 +30,9 @@ import {
   AlignRight,
   CopyPlus,
   Trash2,
+  Bold,
+  Italic,
+  Underline,
 } from 'lucide-react';
 import {
   AestheticStyle,
@@ -45,6 +48,7 @@ import {
   LayoutStructure,
   ProportionSystem,
   SlideArchetype,
+  TextCaseMode,
   VisualDNA,
 } from './types/layout';
 import { createDefaultContextSpec } from './engine/contentBank';
@@ -667,19 +671,36 @@ export default function App() {
 
   const handleUpdateElementContent = useCallback(
     (elementId: string, patch: Partial<ElementContent>) => {
+      const patchKeys = Object.keys(patch) as (keyof ElementContent)[];
       setSlides((prev) =>
         prev.map((s) => {
           if (s.id !== activeSlide.id) return s;
           return {
             ...s,
-            elements: s.elements.map((el) =>
-              el.id === elementId ? { ...el, content: { ...el.content, ...patch } } : el
-            ),
+            elements: s.elements.map((el) => {
+              if (el.id !== elementId) return el;
+              const nextEdited = Array.from(new Set([...(el.editedFields || []), ...patchKeys]));
+              return {
+                ...el,
+                editedFields: nextEdited,
+                content: { ...el.content, ...patch },
+              };
+            }),
           };
         })
       );
     },
     [activeSlide.id]
+  );
+
+  const handleToggleSpecimenMode = useCallback(
+    (enabled: boolean) => {
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) => (s.id === activeSlide.id ? { ...s, specimenMode: enabled } : s))
+      );
+    },
+    [activeSlide.id, pushHistory]
   );
 
   const handleUpdateElementFill = useCallback(
@@ -1755,7 +1776,23 @@ export default function App() {
                     <span className="truncate">{activeSlide.variantLabel}</span>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {/* Color Specimen Dummy Copy Toggle */}
+                    <label
+                      title="Show live #HEX code (phase), Color Name (title), and Color Description (body) automatically on unedited boxes."
+                      className="flex items-center gap-1.5 cursor-pointer select-none px-2 py-1 rounded-md border border-border bg-surface hover:border-border-strong transition-colors"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={activeSlide.specimenMode !== false}
+                        onChange={(e) => handleToggleSpecimenMode(e.target.checked)}
+                        className="w-3.5 h-3.5 accent-select rounded cursor-pointer"
+                      />
+                      <span className="text-[11.5px] font-medium text-fg whitespace-nowrap">
+                        Color Specimen
+                      </span>
+                    </label>
+
                     {/* Elastic Fix Auto Layout Checkbox */}
                     <label
                       title="When checked, resizing any shape automatically adjusts neighboring shapes to preserve exact gutter spacing. Dragging a card swaps slots cleanly."
@@ -1940,6 +1977,144 @@ export default function App() {
                           A+
                         </button>
                       </div>
+
+                      {/* Text Case: Normal · UPPERCASE · Title Case · lowercase */}
+                      <div
+                        title="Text Case (Normal / UPPERCASE / Title Case / lowercase)"
+                        className="flex items-center h-7 rounded bg-subtle border border-border p-0.5"
+                      >
+                        {(
+                          [
+                            { id: 'none', label: 'Aa', title: 'Normal Case' },
+                            { id: 'uppercase', label: 'AA', title: 'UPPERCASE (Caps Lock)' },
+                            { id: 'capitalize', label: 'Tt', title: 'Title Case' },
+                            { id: 'lowercase', label: 'aa', title: 'lowercase' },
+                          ] as { id: TextCaseMode; label: string; title: string }[]
+                        ).map((opt) => {
+                          const active = (selectedElement.textTransform || 'none') === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              title={opt.title}
+                              onClick={() =>
+                                handlePatchElement(selectedElement.id, { textTransform: opt.id })
+                              }
+                              className={`h-6 px-1.5 text-[10.5px] font-semibold rounded transition-colors ${
+                                active
+                                  ? 'bg-surface text-fg shadow-xs'
+                                  : 'text-fg-muted hover:text-fg'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Font Style: Bold · Italic · Underline */}
+                      <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                        <button
+                          type="button"
+                          title="Toggle Bold"
+                          onClick={() =>
+                            handlePatchElement(selectedElement.id, {
+                              fontWeightOverride:
+                                selectedElement.fontWeightOverride === 'bold' ? 'normal' : 'bold',
+                            })
+                          }
+                          className={`h-6 w-6 flex items-center justify-center rounded transition-colors ${
+                            selectedElement.fontWeightOverride === 'bold'
+                              ? 'bg-surface text-fg shadow-xs'
+                              : 'text-fg-muted hover:text-fg'
+                          }`}
+                        >
+                          <Bold className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Toggle Italic"
+                          onClick={() =>
+                            handlePatchElement(selectedElement.id, {
+                              fontStyleOverride:
+                                selectedElement.fontStyleOverride === 'italic'
+                                  ? 'normal'
+                                  : 'italic',
+                            })
+                          }
+                          className={`h-6 w-6 flex items-center justify-center rounded transition-colors ${
+                            selectedElement.fontStyleOverride === 'italic'
+                              ? 'bg-surface text-fg shadow-xs'
+                              : 'text-fg-muted hover:text-fg'
+                          }`}
+                        >
+                          <Italic className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Toggle Underline"
+                          onClick={() =>
+                            handlePatchElement(selectedElement.id, {
+                              textDecorationOverride:
+                                selectedElement.textDecorationOverride === 'underline'
+                                  ? 'none'
+                                  : 'underline',
+                            })
+                          }
+                          className={`h-6 w-6 flex items-center justify-center rounded transition-colors ${
+                            selectedElement.textDecorationOverride === 'underline'
+                              ? 'bg-surface text-fg shadow-xs'
+                              : 'text-fg-muted hover:text-fg'
+                          }`}
+                        >
+                          <Underline className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Letter Spacing (Tracking) & Line Height (Leading) */}
+                      <select
+                        value={
+                          selectedElement.letterSpacingOverride !== undefined
+                            ? String(selectedElement.letterSpacingOverride)
+                            : ''
+                        }
+                        onChange={(e) =>
+                          handlePatchElement(selectedElement.id, {
+                            letterSpacingOverride:
+                              e.target.value === '' ? undefined : Number(e.target.value),
+                          })
+                        }
+                        title="Letter Spacing (Tracking)"
+                        className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
+                      >
+                        <option value="">Track</option>
+                        <option value="-0.04">Tight</option>
+                        <option value="0">Normal</option>
+                        <option value="0.06">Wide</option>
+                        <option value="0.14">Ultra</option>
+                      </select>
+
+                      <select
+                        value={
+                          selectedElement.lineHeightOverride !== undefined
+                            ? String(selectedElement.lineHeightOverride)
+                            : ''
+                        }
+                        onChange={(e) =>
+                          handlePatchElement(selectedElement.id, {
+                            lineHeightOverride:
+                              e.target.value === '' ? undefined : Number(e.target.value),
+                          })
+                        }
+                        title="Line Height (Leading)"
+                        className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
+                      >
+                        <option value="">Lead</option>
+                        <option value="1.05">1.05×</option>
+                        <option value="1.25">1.25×</option>
+                        <option value="1.5">1.50×</option>
+                        <option value="1.75">1.75×</option>
+                      </select>
 
                       {/* Text Alignment */}
                       <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
