@@ -567,14 +567,245 @@ function finalizeTokens(seed: RawPaletteSeed): PaletteTokens {
   };
 }
 
-export function getAutoPaletteCount(aesthetic: AestheticStyle): number {
-  return STYLE_PALETTES[aesthetic].length;
+const PROCEDURAL_PALETTE_POOL = 2048;
+
+const AESTHETIC_HUE_OFFSET: Record<AestheticStyle, number> = {
+  'minimal-editorial': 18,
+  'modern-tech': 198,
+  'swiss-brutalist': 4,
+  'color-block-mosaic': 42,
+  'editorial-magazine': 312,
+  'corporate-bold': 224,
+  'warm-organic': 32,
+  'dark-mode': 258,
+};
+
+type HarmonyScheme =
+  | 'tinted-editorial'
+  | 'analogous-rich'
+  | 'split-complementary'
+  | 'complementary-bold'
+  | 'triadic-gallery'
+  | 'monochrome-depth';
+
+const HARMONY_SCHEMES: { id: HarmonyScheme; label: string }[] = [
+  { id: 'tinted-editorial', label: 'Editorial' },
+  { id: 'analogous-rich', label: 'Analogous' },
+  { id: 'split-complementary', label: 'Split' },
+  { id: 'complementary-bold', label: 'Contrast' },
+  { id: 'triadic-gallery', label: 'Triad' },
+  { id: 'monochrome-depth', label: 'Monograph' },
+];
+
+const HUE_FAMILY_LABELS: { maxHue: number; label: string }[] = [
+  { maxHue: 14, label: 'Vermilion' },
+  { maxHue: 32, label: 'Terracotta' },
+  { maxHue: 48, label: 'Amber' },
+  { maxHue: 66, label: 'Ochre' },
+  { maxHue: 92, label: 'Olive' },
+  { maxHue: 138, label: 'Sage' },
+  { maxHue: 164, label: 'Emerald' },
+  { maxHue: 190, label: 'Teal' },
+  { maxHue: 212, label: 'Cerulean' },
+  { maxHue: 242, label: 'Cobalt' },
+  { maxHue: 266, label: 'Indigo' },
+  { maxHue: 294, label: 'Violet' },
+  { maxHue: 326, label: 'Plum' },
+  { maxHue: 348, label: 'Rose' },
+  { maxHue: 360, label: 'Crimson' },
+];
+
+function hueFamilyLabel(hue: number): string {
+  const h = ((hue % 360) + 360) % 360;
+  return (HUE_FAMILY_LABELS.find((item) => h <= item.maxHue) || HUE_FAMILY_LABELS[0]).label;
 }
 
+/** Deterministic 0..1 pseudo-random hash for smooth, repeatable variation */
+function hash01(seed: number, salt: number): number {
+  let x = (seed * 374761393 + salt * 668265263) | 0;
+  x = (x ^ (x >>> 13)) * 1274126177;
+  x = x ^ (x >>> 16);
+  return (x >>> 0) / 4294967296;
+}
+
+/**
+ * Generates a rich, editorial, WCAG-verified 60-30-10 palette using
+ * Golden Angle hue distribution (137.508 deg) + 6 color-theory harmony schemes,
+ * calibrated to the active AestheticStyle so every shuffle feels genuinely new.
+ */
+function buildProceduralHarmonyPalette(
+  aesthetic: AestheticStyle,
+  step: number
+): PaletteTokens {
+  const GOLDEN_ANGLE = 137.50776405;
+  const r1 = hash01(step, 11);
+  const r2 = hash01(step, 29);
+  const r3 = hash01(step, 53);
+
+  // Golden Angle guarantees consecutive shuffles jump across the color wheel
+  let baseHue = (step * GOLDEN_ANGLE + AESTHETIC_HUE_OFFSET[aesthetic] + r1 * 18) % 360;
+
+  // Bias Warm Organic slightly toward organic earth/botanical/mineral zones while still covering full spectrum
+  if (aesthetic === 'warm-organic' && r2 < 0.65) {
+    const organicZones = [18, 34, 48, 86, 142, 168, 348];
+    const zone = organicZones[step % organicZones.length];
+    baseHue = (zone + (r1 - 0.5) * 24 + 360) % 360;
+  }
+
+  const scheme = HARMONY_SCHEMES[step % HARMONY_SCHEMES.length];
+
+  // Derive secondary & accent hues from color-theory harmony rules
+  let surfaceHue = baseHue;
+  let altHue = baseHue;
+  let accentHue = baseHue;
+
+  switch (scheme.id) {
+    case 'analogous-rich':
+      surfaceHue = baseHue;
+      altHue = (baseHue + (r2 > 0.5 ? 28 : 332)) % 360;
+      accentHue = (baseHue + (r2 > 0.5 ? 36 : 324)) % 360;
+      break;
+    case 'split-complementary':
+      surfaceHue = baseHue;
+      altHue = (baseHue + 150) % 360;
+      accentHue = (baseHue + 210) % 360;
+      break;
+    case 'complementary-bold':
+      surfaceHue = baseHue;
+      altHue = (baseHue + 12) % 360;
+      accentHue = (baseHue + 180) % 360;
+      break;
+    case 'triadic-gallery':
+      surfaceHue = baseHue;
+      altHue = (baseHue + 118) % 360;
+      accentHue = (baseHue + 242) % 360;
+      break;
+    case 'monochrome-depth':
+      surfaceHue = baseHue;
+      altHue = (baseHue + 6) % 360;
+      accentHue = (baseHue + 356) % 360;
+      break;
+    case 'tinted-editorial':
+    default:
+      surfaceHue = baseHue;
+      altHue = (baseHue + 22) % 360;
+      accentHue = (baseHue + (r3 > 0.5 ? 165 : 25)) % 360;
+      break;
+  }
+
+  // Decide dark vs light mood calibrated to aesthetic style
+  const isDark =
+    aesthetic === 'dark-mode'
+      ? true
+      : aesthetic === 'color-block-mosaic'
+      ? step % 3 !== 2
+      : aesthetic === 'swiss-brutalist' || aesthetic === 'editorial-magazine'
+      ? step % 5 === 4
+      : aesthetic === 'corporate-bold' || aesthetic === 'modern-tech'
+      ? step % 6 === 5
+      : false;
+
+  let background: string;
+  let surface: string;
+  let surfaceAlt: string;
+  let accent: string;
+
+  if (aesthetic === 'color-block-mosaic') {
+    if (isDark) {
+      // Rich deep architectural blocks (plum, forest, obsidian cobalt, espresso, deep petrol)
+      background = hslToHex({ h: surfaceHue, s: 26 + r1 * 24, l: 10 + r2 * 6 });
+      surface = hslToHex({ h: surfaceHue, s: 28 + r2 * 24, l: 17 + r3 * 7 });
+      surfaceAlt = hslToHex({ h: altHue, s: 32 + r1 * 26, l: 23 + r2 * 7 });
+      accent = hslToHex({ h: accentHue, s: 68 + r3 * 20, l: 54 + r1 * 12 });
+    } else {
+      // Saturated gallery color-block paper (warm peach, sage block, celadon, periwinkle, butter sand)
+      background = hslToHex({ h: surfaceHue, s: 24 + r1 * 22, l: 91 + r2 * 4 });
+      surface = hslToHex({ h: surfaceHue, s: 28 + r2 * 24, l: 84 + r3 * 5 });
+      surfaceAlt = hslToHex({ h: altHue, s: 32 + r3 * 22, l: 77 + r1 * 6 });
+      accent = hslToHex({ h: accentHue, s: 62 + r2 * 24, l: 38 + r3 * 12 });
+    }
+  } else if (isDark) {
+    // Refined dark studio / deep editorial ink
+    const bgSat = aesthetic === 'swiss-brutalist' ? 6 + r1 * 10 : 16 + r1 * 22;
+    background = hslToHex({ h: surfaceHue, s: bgSat, l: 6 + r2 * 4 });
+    surface = hslToHex({ h: surfaceHue, s: bgSat + 4, l: 11 + r3 * 4 });
+    surfaceAlt = hslToHex({ h: altHue, s: Math.min(36, bgSat + 10), l: 16 + r1 * 5 });
+    accent = hslToHex({
+      h: accentHue,
+      s: 60 + r2 * 26,
+      l: 54 + r3 * 13,
+    });
+  } else {
+    // Rich Light & Tinted Editorial Spectrum
+    const tintedPaperMode = step % 3 === 1 || aesthetic === 'warm-organic' || aesthetic === 'editorial-magazine';
+    const bgSat =
+      aesthetic === 'swiss-brutalist'
+        ? 4 + r1 * 8
+        : tintedPaperMode
+        ? 14 + r1 * 20
+        : 6 + r1 * 12;
+    const bgLight = tintedPaperMode ? 94 + r2 * 3.5 : 97.5 + r2 * 2;
+    const surfSat = tintedPaperMode ? 18 + r2 * 22 : 10 + r2 * 14;
+    const surfLight = tintedPaperMode ? 88.5 + r3 * 4 : 93 + r3 * 3;
+    const altSat = tintedPaperMode ? 24 + r3 * 22 : 16 + r3 * 16;
+    const altLight = tintedPaperMode ? 82.5 + r1 * 4.5 : 87.5 + r1 * 3.5;
+
+    const accentSat =
+      aesthetic === 'warm-organic'
+        ? 44 + r1 * 26
+        : aesthetic === 'editorial-magazine'
+        ? 48 + r2 * 26
+        : aesthetic === 'swiss-brutalist'
+        ? 72 + r2 * 20
+        : 58 + r1 * 26;
+    // Keep yellow/lime hues darker so white/dark contrast stays crisp and never neon-washed
+    const isYellowZone = accentHue >= 45 && accentHue <= 85;
+    const accentLight = isYellowZone ? 34 + r3 * 9 : 34 + r3 * 16;
+
+    background = hslToHex({ h: surfaceHue, s: bgSat, l: bgLight });
+    surface = hslToHex({ h: surfaceHue, s: surfSat, l: surfLight });
+    surfaceAlt = hslToHex({ h: altHue, s: altSat, l: altLight });
+    accent = hslToHex({ h: accentHue, s: accentSat, l: accentLight });
+  }
+
+  const moodTag = isDark ? 'Nocturne' : scheme.label;
+  return finalizeTokens({
+    name: `${hueFamilyLabel(accentHue)} · ${moodTag}`,
+    isDark,
+    background,
+    surface,
+    surfaceAlt,
+    accent,
+  });
+}
+
+export function getAutoPaletteCount(aesthetic: AestheticStyle): number {
+  return STYLE_PALETTES[aesthetic].length + PROCEDURAL_PALETTE_POOL;
+}
+
+/**
+ * Hybrid Auto Palette Resolver:
+ * - Index 0 is always the curated signature default for the aesthetic.
+ * - Remaining curated palettes are interleaved on even indices (2, 4, 6...)
+ *   while odd indices and all indices beyond curated use the 2,048-palette
+ *   Golden-Angle Procedural Harmony Engine so the very first Shuffle click
+ *   delivers rich, non-repeating color variety.
+ */
 export function buildAutoPalette(aesthetic: AestheticStyle, index: number): PaletteTokens {
-  const list = STYLE_PALETTES[aesthetic];
-  const safeIdx = ((index % list.length) + list.length) % list.length;
-  return finalizeTokens(list[safeIdx]);
+  const curated = STYLE_PALETTES[aesthetic];
+  const total = getAutoPaletteCount(aesthetic);
+  const safeIdx = ((index % total) + total) % total;
+
+  if (safeIdx === 0) {
+    return finalizeTokens(curated[0]);
+  }
+
+  // Interleave remaining curated signatures on even slots (2, 4, 6...)
+  if (safeIdx % 2 === 0 && safeIdx / 2 < curated.length) {
+    return finalizeTokens(curated[safeIdx / 2]);
+  }
+
+  return buildProceduralHarmonyPalette(aesthetic, safeIdx);
 }
 
 /**
