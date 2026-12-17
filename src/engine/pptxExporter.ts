@@ -14,7 +14,15 @@ import {
   resolveElementDisplayContent,
 } from './colorSpecimenEngine';
 import { buildFreeIconSvg } from './freeElementCatalog';
-import { renderCustomSvgToBase64DataUrl } from './customSvgVectorEngine';
+import {
+  prepareCustomSvgForEmbeddedFigma,
+  renderCustomSvgToBase64DataUrl,
+} from './customSvgVectorEngine';
+import {
+  getCroppedBoxRect,
+  hasActiveCrop,
+  renderCroppedImageDataUrlForExport,
+} from './assetCropEngine';
 
 const cleanHex = (hex: string) => hex.replace(/^#/, '').toUpperCase();
 
@@ -246,36 +254,74 @@ export async function exportSlidesToPptx(
       // 1A. Free-Insert Vector Icon Sticker
       if (el.role === 'free-icon') {
         const iconColor = el.textColorOverride || (customCol ? customCol.text : palette.accent);
-        const svgData = `data:image/svg+xml;base64,${btoa(
-          unescape(encodeURIComponent(buildFreeIconSvg(el.content.freeIconId, iconColor)))
-        )}`;
-        const padIc = colors.bg ? Math.round(Math.min(el.w, el.h) * 0.16) : 4;
-        pptxSlide.addImage({
-          data: svgData,
-          x: toX(el.x + padIc),
-          y: toY(el.y + padIc),
-          w: toX(Math.max(16, el.w - padIc * 2)),
-          h: toY(Math.max(16, el.h - padIc * 2)),
-        });
+        if (hasActiveCrop(el.crop)) {
+          const cropBox = getCroppedBoxRect(0, 0, el.w, el.h, el.crop);
+          const padIc = colors.bg ? Math.round(Math.min(cropBox.w, cropBox.h) * 0.16) : 4;
+          const inner = buildFreeIconSvg(el.content.freeIconId, iconColor).replace(
+            /<svg\b/i,
+            `<svg x="${Math.round(cropBox.x + padIc)}" y="${Math.round(cropBox.y + padIc)}" width="${Math.max(16, Math.round(cropBox.w - padIc * 2))}" height="${Math.max(16, Math.round(cropBox.h - padIc * 2))}"`
+          );
+          const croppedSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(el.w)}" height="${Math.round(el.h)}" viewBox="0 0 ${Math.round(el.w)} ${Math.round(el.h)}">${inner}</svg>`;
+          pptxSlide.addImage({
+            data: `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(croppedSvg)))}`,
+            x: toX(el.x),
+            y: toY(el.y),
+            w: toX(el.w),
+            h: toY(el.h),
+          });
+        } else {
+          const svgData = `data:image/svg+xml;base64,${btoa(
+            unescape(encodeURIComponent(buildFreeIconSvg(el.content.freeIconId, iconColor)))
+          )}`;
+          const padIc = colors.bg ? Math.round(Math.min(el.w, el.h) * 0.16) : 4;
+          pptxSlide.addImage({
+            data: svgData,
+            x: toX(el.x + padIc),
+            y: toY(el.y + padIc),
+            w: toX(Math.max(16, el.w - padIc * 2)),
+            h: toY(Math.max(16, el.h - padIc * 2)),
+          });
+        }
         continue;
       }
 
       // 1A-2. User-Uploaded Custom SVG Vector
       if (el.role === 'custom-svg' && el.content.customSvgVector) {
-        const svgData = renderCustomSvgToBase64DataUrl(el.content.customSvgVector);
-        const padVec = colors.bg ? Math.round(Math.min(el.w, el.h) * 0.1) : 2;
-        pptxSlide.addImage({
-          data: svgData,
-          x: toX(el.x + padVec),
-          y: toY(el.y + padVec),
-          w: toX(Math.max(16, el.w - padVec * 2)),
-          h: toY(Math.max(16, el.h - padVec * 2)),
-          sizing: {
-            type: 'contain',
+        if (hasActiveCrop(el.crop)) {
+          const cropBox = getCroppedBoxRect(0, 0, el.w, el.h, el.crop);
+          const padVec = colors.bg ? Math.round(Math.min(cropBox.w, cropBox.h) * 0.1) : 2;
+          const inner = prepareCustomSvgForEmbeddedFigma(
+            el.content.customSvgVector,
+            cropBox.x + padVec,
+            cropBox.y + padVec,
+            Math.max(16, cropBox.w - padVec * 2),
+            Math.max(16, cropBox.h - padVec * 2),
+            `pptx_svg_${el.id.replace(/[^a-zA-Z0-9]/g, '')}`
+          );
+          const croppedSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(el.w)}" height="${Math.round(el.h)}" viewBox="0 0 ${Math.round(el.w)} ${Math.round(el.h)}">${inner}</svg>`;
+          pptxSlide.addImage({
+            data: `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(croppedSvg)))}`,
+            x: toX(el.x),
+            y: toY(el.y),
+            w: toX(el.w),
+            h: toY(el.h),
+          });
+        } else {
+          const svgData = renderCustomSvgToBase64DataUrl(el.content.customSvgVector);
+          const padVec = colors.bg ? Math.round(Math.min(el.w, el.h) * 0.1) : 2;
+          pptxSlide.addImage({
+            data: svgData,
+            x: toX(el.x + padVec),
+            y: toY(el.y + padVec),
             w: toX(Math.max(16, el.w - padVec * 2)),
             h: toY(Math.max(16, el.h - padVec * 2)),
-          },
-        });
+            sizing: {
+              type: 'contain',
+              w: toX(Math.max(16, el.w - padVec * 2)),
+              h: toY(Math.max(16, el.h - padVec * 2)),
+            },
+          });
+        }
         continue;
       }
 
@@ -283,21 +329,40 @@ export async function exportSlidesToPptx(
       if (el.boxMode === 'photo-frame') {
         const isPortraitCutout = el.content.mediaStyle === 'portrait-cutout';
         if (el.content.customImageDataUrl && el.content.customImageDataUrl.startsWith('data:image/')) {
-          pptxSlide.addImage({
-            data: el.content.customImageDataUrl,
-            x: toX(el.x),
-            y: toY(el.y),
-            w: toX(el.w),
-            h: toY(el.h),
-            sizing: {
-              type:
-                el.photoFit === 'contain' || (isPortraitCutout && !el.photoFit)
-                  ? 'contain'
-                  : 'cover',
+          const fitMode: 'cover' | 'contain' =
+            el.photoFit === 'contain' || (isPortraitCutout && !el.photoFit)
+              ? 'contain'
+              : 'cover';
+          if (hasActiveCrop(el.crop) && el.crop) {
+            const croppedPng = await renderCroppedImageDataUrlForExport(
+              el.content.customImageDataUrl,
+              el.crop,
+              el.w,
+              el.h,
+              fitMode,
+              isPortraitCutout && !el.photoFit
+            );
+            pptxSlide.addImage({
+              data: croppedPng,
+              x: toX(el.x),
+              y: toY(el.y),
               w: toX(el.w),
               h: toY(el.h),
-            },
-          });
+            });
+          } else {
+            pptxSlide.addImage({
+              data: el.content.customImageDataUrl,
+              x: toX(el.x),
+              y: toY(el.y),
+              w: toX(el.w),
+              h: toY(el.h),
+              sizing: {
+                type: fitMode,
+                w: toX(el.w),
+                h: toY(el.h),
+              },
+            });
+          }
           continue;
         }
         if (!isPortraitCutout) {
@@ -1032,18 +1097,41 @@ export async function exportSlidesToPptx(
 
       if (el.role === 'media-placeholder') {
         if (el.content.customImageDataUrl && el.content.customImageDataUrl.startsWith('data:image/')) {
-          pptxSlide.addImage({
-            data: el.content.customImageDataUrl,
-            x: toX(el.x),
-            y: toY(el.y),
-            w: toX(el.w),
-            h: toY(el.h),
-            sizing: {
-              type: el.content.mediaStyle === 'portrait-cutout' ? 'contain' : 'cover',
+          const isPortraitCutout = el.content.mediaStyle === 'portrait-cutout';
+          const fitMode: 'cover' | 'contain' =
+            el.photoFit === 'contain' || (isPortraitCutout && !el.photoFit)
+              ? 'contain'
+              : 'cover';
+          if (hasActiveCrop(el.crop) && el.crop) {
+            const croppedPng = await renderCroppedImageDataUrlForExport(
+              el.content.customImageDataUrl,
+              el.crop,
+              el.w,
+              el.h,
+              fitMode,
+              isPortraitCutout && !el.photoFit
+            );
+            pptxSlide.addImage({
+              data: croppedPng,
+              x: toX(el.x),
+              y: toY(el.y),
               w: toX(el.w),
               h: toY(el.h),
-            },
-          });
+            });
+          } else {
+            pptxSlide.addImage({
+              data: el.content.customImageDataUrl,
+              x: toX(el.x),
+              y: toY(el.y),
+              w: toX(el.w),
+              h: toY(el.h),
+              sizing: {
+                type: fitMode,
+                w: toX(el.w),
+                h: toY(el.h),
+              },
+            });
+          }
           continue;
         }
         if (el.content.mediaStyle === 'portrait-cutout') {

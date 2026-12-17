@@ -364,10 +364,20 @@ export interface GeometricShapePrimitive {
   opacity: number;
 }
 
+export interface AssetCropRect {
+  /** Normalized inset from each edge (0..0.85, keeping at least 10% width/height visible) */
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
 export interface CustomSvgVectorAsset {
   name: string;
   /** Sanitized, normalized raw SVG markup */
   svgMarkup: string;
+  /** Original un-trimmed viewBox preserved so Auto-Trim can be reset */
+  originalViewBox?: string;
   /** Natural width/height aspect ratio extracted from viewBox */
   aspectRatio: number;
   /** Unique visible hex colors detected in the SVG (sorted by prominence) */
@@ -491,6 +501,8 @@ export interface LayoutElement {
   photoFit?: 'cover' | 'contain';
   /** Fields manually edited by user (protected from live Color Specimen sync) */
   editedFields?: (keyof ElementContent)[];
+  /** Non-destructive edge crop insets (0..1) for SVG vectors, icons, photos/PNGs, and illustrations */
+  crop?: AssetCropRect;
   content: ElementContent;
 }
 

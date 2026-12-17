@@ -50,6 +50,8 @@ import {
   Shapes,
   ArrowUp,
   ArrowDown,
+  Crop,
+  Scissors,
 } from 'lucide-react';
 import {
   AestheticStyle,
@@ -82,6 +84,13 @@ import { GOOGLE_FONTS_CATALOG, loadAnyGoogleFont } from './engine/googleFontsCat
 import { removeImageBackground } from './engine/bgRemovalEngine';
 import { FREE_ICON_CATALOG, buildFreeIconSvg } from './engine/freeElementCatalog';
 import { MAX_EDITABLE_SVG_COLORS, parseUploadedSvgVector } from './engine/customSvgVectorEngine';
+import {
+  autoTrimImageElementCrop,
+  autoTrimSvgVectorAsset,
+  hasActiveCrop,
+  isCroppableElement,
+  restoreSvgOriginalViewBox,
+} from './engine/assetCropEngine';
 import { buildIllustrationPrimitives } from './engine/contentBank';
 import { resolveElementSurfaceHex } from './engine/colorSpecimenEngine';
 import {
@@ -272,6 +281,8 @@ export default function App() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [insertMenuOpen, setInsertMenuOpen] = useState(false);
   const [isRemovingBg, setIsRemovingBg] = useState(false);
+  const [croppingElementId, setCroppingElementId] = useState<string | null>(null);
+  const [isTrimmingAsset, setIsTrimmingAsset] = useState(false);
   const [exportState, setExportState] = useState<'idle' | 'exporting' | 'done'>('idle');
   const [exportToast, setExportToast] = useState<string | null>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -1232,6 +1243,119 @@ export default function App() {
       showToast('Restored original SVG vector colors');
     },
     [activeSlide.elements, handleUpdateElementContent, showToast]
+  );
+
+  const handleAutoTrimElement = useCallback(
+    async (elementId: string) => {
+      const target = activeSlide.elements.find((e) => e.id === elementId);
+      if (!target) return;
+      setIsTrimmingAsset(true);
+      try {
+        if (target.role === 'custom-svg' && target.content.customSvgVector) {
+          const trimmed = await autoTrimSvgVectorAsset(target.content.customSvgVector);
+          if (!trimmed) {
+            showToast('SVG already tightly framed (no empty margin found)');
+            return;
+          }
+          pushHistory();
+          setSlides((prev) =>
+            prev.map((s) => {
+              if (s.id !== activeSlide.id) return s;
+              return {
+                ...s,
+                elements: s.elements.map((el) => {
+                  if (el.id !== elementId) return el;
+                  // Keep center & adjust box aspect gently for freeform SVGs so empty margin collapses cleanly
+                  let nextW = el.w;
+                  let nextH = el.h;
+                  let nextX = el.x;
+                  let nextY = el.y;
+                  if (el.freeform && trimmed.aspectRatio > 0) {
+                    const area = el.w * el.h;
+                    const desiredW = Math.max(80, Math.round(Math.sqrt(area * trimmed.aspectRatio)));
+                    const desiredH = Math.max(80, Math.round(desiredW / trimmed.aspectRatio));
+                    nextX = Math.round(el.x + (el.w - desiredW) / 2);
+                    nextY = Math.round(el.y + (el.h - desiredH) / 2);
+                    nextW = desiredW;
+                    nextH = desiredH;
+                  }
+                  return {
+                    ...el,
+                    x: nextX,
+                    y: nextY,
+                    w: nextW,
+                    h: nextH,
+                    crop: undefined,
+                    content: {
+                      ...el.content,
+                      customSvgVector: trimmed,
+                    },
+                  };
+                }),
+              };
+            })
+          );
+          showToast('Trimmed empty SVG frame & margin');
+          return;
+        }
+
+        if (target.content.customImageDataUrl) {
+          const isPortraitCutout = target.content.mediaStyle === 'portrait-cutout';
+          const fitMode: 'cover' | 'contain' =
+            target.photoFit || (isPortraitCutout ? 'contain' : 'cover');
+          const alignBottom = isPortraitCutout && !target.photoFit;
+          const nextCrop = await autoTrimImageElementCrop(
+            target.content.customImageDataUrl,
+            target.w,
+            target.h,
+            fitMode,
+            alignBottom
+          );
+          if (!nextCrop || !hasActiveCrop(nextCrop)) {
+            showToast('Image already tightly framed (no empty margin found)');
+            return;
+          }
+          handlePatchElement(elementId, { crop: nextCrop });
+          showToast('Auto-trimmed empty margin on image');
+        }
+      } catch {
+        showToast('Could not auto-trim this asset');
+      } finally {
+        setIsTrimmingAsset(false);
+      }
+    },
+    [activeSlide.elements, activeSlide.id, handlePatchElement, pushHistory, showToast]
+  );
+
+  const handleResetElementCrop = useCallback(
+    (elementId: string) => {
+      const target = activeSlide.elements.find((e) => e.id === elementId);
+      if (!target) return;
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          return {
+            ...s,
+            elements: s.elements.map((el) => {
+              if (el.id !== elementId) return el;
+              const restoredSvg = el.content.customSvgVector?.originalViewBox
+                ? restoreSvgOriginalViewBox(el.content.customSvgVector)
+                : el.content.customSvgVector;
+              return {
+                ...el,
+                crop: undefined,
+                content: restoredSvg
+                  ? { ...el.content, customSvgVector: restoredSvg }
+                  : el.content,
+              };
+            }),
+          };
+        })
+      );
+      showToast('Reset asset crop to original');
+    },
+    [activeSlide.elements, activeSlide.id, pushHistory, showToast]
   );
 
   const handleRunRemoveBg = useCallback(
@@ -2884,6 +3008,61 @@ export default function App() {
                         );
                       })()}
 
+                    {/* Universal Asset Crop & Auto-Trim Controls (Double-click shortcut also opens Crop Mode) */}
+                    {isCroppableElement(selectedElement) && (() => {
+                      const isCroppingThis = croppingElementId === selectedElement.id;
+                      const canAutoTrim =
+                        (selectedElement.role === 'custom-svg' &&
+                          Boolean(selectedElement.content.customSvgVector)) ||
+                        Boolean(selectedElement.content.customImageDataUrl);
+                      const hasCropOrTrim =
+                        hasActiveCrop(selectedElement.crop) ||
+                        Boolean(selectedElement.content.customSvgVector?.originalViewBox);
+                      return (
+                        <div className="flex items-center gap-1 pr-1.5 mr-1 border-r border-border">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCroppingElementId(isCroppingThis ? null : selectedElement.id)
+                            }
+                            title="Crop asset (Shortcut: double-click asset on canvas)"
+                            className={`h-7 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                              isCroppingThis
+                                ? 'bg-select text-white shadow-xs'
+                                : hasActiveCrop(selectedElement.crop)
+                                ? 'bg-select-soft text-select-text border border-select/30'
+                                : 'bg-subtle border border-border text-fg-muted hover:text-fg hover:bg-muted'
+                            }`}
+                          >
+                            <Crop className="w-3 h-3" />
+                            <span>{isCroppingThis ? 'Done Crop' : 'Crop'}</span>
+                          </button>
+                          {canAutoTrim && (
+                            <button
+                              type="button"
+                              disabled={isTrimmingAsset}
+                              onClick={() => handleAutoTrimElement(selectedElement.id)}
+                              title="Automatically trim empty frame/margin around SVG or PNG"
+                              className="h-7 px-2 rounded bg-subtle border border-border text-[11px] font-medium text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 transition-colors whitespace-nowrap disabled:opacity-50"
+                            >
+                              <Scissors className="w-3 h-3" />
+                              <span>{isTrimmingAsset ? 'Trimming…' : 'Trim Margin'}</span>
+                            </button>
+                          )}
+                          {hasCropOrTrim && (
+                            <button
+                              type="button"
+                              onClick={() => handleResetElementCrop(selectedElement.id)}
+                              title="Reset crop and restored un-trimmed asset"
+                              className="h-7 px-1.5 rounded bg-subtle text-fg-muted hover:text-fg text-[10.5px]"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {selectedElement.role === 'chart-bars' &&
                       selectedElement.boxMode !== 'photo-frame' && (
                         <button
@@ -3166,6 +3345,10 @@ export default function App() {
                     onUpdateElementContent={handleUpdateElementContent}
                     onElementsChange={handleUpdateElementsLive}
                     onStartHistoryBatch={pushHistory}
+                    croppingElementId={croppingElementId}
+                    onCroppingElementChange={setCroppingElementId}
+                    onAutoTrimElement={handleAutoTrimElement}
+                    onResetElementCrop={handleResetElementCrop}
                   />
                 </div>
 

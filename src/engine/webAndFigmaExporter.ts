@@ -14,6 +14,7 @@ import {
 import { bindDataToCustomSvg, buildNativeChartSvg } from './svgChartEngine';
 import { buildFreeIconSvg } from './freeElementCatalog';
 import { prepareCustomSvgForEmbeddedFigma } from './customSvgVectorEngine';
+import { getCroppedBoxRect, hasActiveCrop } from './assetCropEngine';
 
 function escXml(str: string): string {
   return String(str)
@@ -305,29 +306,49 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
   // Free-Insert Vector Icon Sticker
   if (el.role === 'free-icon') {
     const iconColor = el.textColorOverride || (customResolved ? customResolved.text : palette.accent);
-    const padIcon = bg !== 'none' ? Math.round(Math.min(el.w, el.h) * 0.16) : 4;
+    const cropBox = getCroppedBoxRect(el.x, el.y, el.w, el.h, el.crop);
+    const padIcon = bg !== 'none' ? Math.round(Math.min(cropBox.w, cropBox.h) * 0.16) : 4;
     const iconSvg = buildFreeIconSvg(c.freeIconId, iconColor).replace(
       /<svg\b/i,
-      `<svg x="${Math.round(el.x + padIcon)}" y="${Math.round(el.y + padIcon)}" width="${Math.max(16, Math.round(el.w - padIcon * 2))}" height="${Math.max(16, Math.round(el.h - padIcon * 2))}"`
+      `<svg x="${Math.round(cropBox.x + padIcon)}" y="${Math.round(cropBox.y + padIcon)}" width="${Math.max(16, Math.round(cropBox.w - padIcon * 2))}" height="${Math.max(16, Math.round(cropBox.h - padIcon * 2))}"`
     );
-    parts.push(`<g id="Vector Icon">${iconSvg}</g>`);
+    if (hasActiveCrop(el.crop)) {
+      const clipId = `clip-icon-${cleanLayerName(el.id).replace(/[^a-zA-Z0-9_-]/g, '')}-${orderIdx}`;
+      parts.push(
+        `<defs><clipPath id="${clipId}"><rect x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" /></clipPath></defs>`
+      );
+      parts.push(`<g id="Vector Icon" clip-path="url(#${clipId})">${iconSvg}</g>`);
+    } else {
+      parts.push(`<g id="Vector Icon">${iconSvg}</g>`);
+    }
     parts.push('</g>');
     return parts.join('');
   }
 
   // User-Uploaded Custom SVG Vector (recolored when <= 5 colors; original preserved when 6+)
   if (el.role === 'custom-svg' && c.customSvgVector) {
-    const padVec = bg !== 'none' ? Math.round(Math.min(el.w, el.h) * 0.1) : 2;
+    const cropBox = getCroppedBoxRect(el.x, el.y, el.w, el.h, el.crop);
+    const padVec = bg !== 'none' ? Math.round(Math.min(cropBox.w, cropBox.h) * 0.1) : 2;
     const uniquePrefix = `csv_${cleanLayerName(el.id).replace(/[^a-zA-Z0-9]/g, '')}_${orderIdx}`;
     const embeddedSvg = prepareCustomSvgForEmbeddedFigma(
       c.customSvgVector,
-      el.x + padVec,
-      el.y + padVec,
-      Math.max(16, el.w - padVec * 2),
-      Math.max(16, el.h - padVec * 2),
+      cropBox.x + padVec,
+      cropBox.y + padVec,
+      Math.max(16, cropBox.w - padVec * 2),
+      Math.max(16, cropBox.h - padVec * 2),
       uniquePrefix
     );
-    parts.push(`<g id="${cleanLayerName(c.customSvgVector.name || 'Custom SVG Vector')}">${embeddedSvg}</g>`);
+    if (hasActiveCrop(el.crop)) {
+      const clipId = `clip-svg-${cleanLayerName(el.id).replace(/[^a-zA-Z0-9_-]/g, '')}-${orderIdx}`;
+      parts.push(
+        `<defs><clipPath id="${clipId}"><rect x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" /></clipPath></defs>`
+      );
+      parts.push(
+        `<g id="${cleanLayerName(c.customSvgVector.name || 'Custom SVG Vector')}" clip-path="url(#${clipId})">${embeddedSvg}</g>`
+      );
+    } else {
+      parts.push(`<g id="${cleanLayerName(c.customSvgVector.name || 'Custom SVG Vector')}">${embeddedSvg}</g>`);
+    }
     parts.push('</g>');
     return parts.join('');
   }
@@ -337,6 +358,7 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
     const isPortraitCutout = c.mediaStyle === 'portrait-cutout';
     if (c.customImageDataUrl) {
       const clipId = `clip-photo-${cleanLayerName(el.id).replace(/[^a-zA-Z0-9_-]/g, '')}-${orderIdx}`;
+      const cropBox = getCroppedBoxRect(el.x, el.y, el.w, el.h, el.crop);
       const preserve =
         isPortraitCutout && !el.photoFit
           ? 'xMidYMax meet'
@@ -347,7 +369,7 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
         `<defs><clipPath id="${clipId}"><rect x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" /></clipPath></defs>`
       );
       parts.push(
-        `<image id="Photo Frame Image" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" href="${c.customImageDataUrl}" preserveAspectRatio="${preserve}" clip-path="url(#${clipId})" />`
+        `<image id="Photo Frame Image" x="${Math.round(cropBox.x)}" y="${Math.round(cropBox.y)}" width="${Math.round(cropBox.w)}" height="${Math.round(cropBox.h)}" href="${c.customImageDataUrl}" preserveAspectRatio="${preserve}" clip-path="url(#${clipId})" />`
       );
       parts.push('</g>');
       return parts.join('');
@@ -1134,9 +1156,20 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
 
   if (el.role === 'media-placeholder' || el.role === 'illustration-frame') {
     if (c.customImageDataUrl) {
-      const preserve = c.mediaStyle === 'portrait-cutout' ? 'xMidYMax meet' : 'xMidYMid slice';
+      const isPortraitCutout = c.mediaStyle === 'portrait-cutout';
+      const cropBox = getCroppedBoxRect(el.x, el.y, el.w, el.h, el.crop);
+      const clipId = `clip-media-${cleanLayerName(el.id).replace(/[^a-zA-Z0-9_-]/g, '')}-${orderIdx}`;
+      const preserve =
+        isPortraitCutout && !el.photoFit
+          ? 'xMidYMax meet'
+          : el.photoFit === 'contain'
+          ? 'xMidYMid meet'
+          : 'xMidYMid slice';
       parts.push(
-        `<image id="Uploaded Visual" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" href="${c.customImageDataUrl}" preserveAspectRatio="${preserve}" />`
+        `<defs><clipPath id="${clipId}"><rect x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" /></clipPath></defs>`
+      );
+      parts.push(
+        `<image id="Uploaded Visual" x="${Math.round(cropBox.x)}" y="${Math.round(cropBox.y)}" width="${Math.round(cropBox.w)}" height="${Math.round(cropBox.h)}" href="${c.customImageDataUrl}" preserveAspectRatio="${preserve}" clip-path="url(#${clipId})" />`
       );
       parts.push('</g>');
       return parts.join('');
@@ -1159,12 +1192,20 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
       return parts.join('');
     }
     if (c.primitives && c.primitives.length > 0) {
-      parts.push(`<g id="Vector Composition">`);
+      const cropBox = getCroppedBoxRect(el.x, el.y, el.w, el.h, el.crop);
+      const useClip = hasActiveCrop(el.crop);
+      const clipId = `clip-ill-${cleanLayerName(el.id).replace(/[^a-zA-Z0-9_-]/g, '')}-${orderIdx}`;
+      if (useClip) {
+        parts.push(
+          `<defs><clipPath id="${clipId}"><rect x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" /></clipPath></defs>`
+        );
+      }
+      parts.push(`<g id="Vector Composition"${useClip ? ` clip-path="url(#${clipId})"` : ''}>`);
       c.primitives.forEach((prim, idx) => {
-        const px = Math.round(el.x + prim.nx * el.w);
-        const py = Math.round(el.y + prim.ny * el.h);
-        const pw = Math.round(prim.nw * el.w);
-        const ph = Math.round(prim.nh * el.h);
+        const px = Math.round(cropBox.x + prim.nx * cropBox.w);
+        const py = Math.round(cropBox.y + prim.ny * cropBox.h);
+        const pw = Math.round(prim.nw * cropBox.w);
+        const ph = Math.round(prim.nh * cropBox.h);
         const color =
           prim.colorRole === 'accent'
             ? palette.accent

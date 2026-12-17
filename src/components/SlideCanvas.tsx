@@ -25,6 +25,12 @@ import {
 import { getContrastColorsForHex, resolveElementDisplayContent } from '../engine/colorSpecimenEngine';
 import { buildFreeIconSvg } from '../engine/freeElementCatalog';
 import { renderCustomSvgToDataUri } from '../engine/customSvgVectorEngine';
+import {
+  getCropInnerBoxStyle,
+  hasActiveCrop,
+  isCroppableElement,
+  normalizeCropRect,
+} from '../engine/assetCropEngine';
 
 interface SlideCanvasProps {
   slide: GeneratedSlide;
@@ -40,6 +46,10 @@ interface SlideCanvasProps {
   onUpdateElementContent?: (elementId: string, patch: Partial<ElementContent>) => void;
   onElementsChange?: (nextElements: LayoutElement[]) => void;
   onStartHistoryBatch?: () => void;
+  croppingElementId?: string | null;
+  onCroppingElementChange?: (id: string | null) => void;
+  onAutoTrimElement?: (elementId: string) => void;
+  onResetElementCrop?: (elementId: string) => void;
   className?: string;
 }
 
@@ -168,6 +178,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onUpdateElementContent,
   onElementsChange,
   onStartHistoryBatch,
+  croppingElementId: controlledCroppingId,
+  onCroppingElementChange,
+  onAutoTrimElement,
+  onResetElementCrop,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -175,6 +189,39 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isSpaceHeld, setIsSpaceHeld] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
+  const [internalCroppingId, setInternalCroppingId] = useState<string | null>(null);
+
+  const activeCroppingId =
+    controlledCroppingId !== undefined ? controlledCroppingId : internalCroppingId;
+  const setActiveCroppingId = useCallback(
+    (nextId: string | null) => {
+      if (onCroppingElementChange) {
+        onCroppingElementChange(nextId);
+      } else {
+        setInternalCroppingId(nextId);
+      }
+    },
+    [onCroppingElementChange]
+  );
+
+  // Auto-exit Crop Mode if selection switches away or user hits Enter/Escape
+  useEffect(() => {
+    if (activeCroppingId && selectedElementId !== activeCroppingId) {
+      setActiveCroppingId(null);
+    }
+  }, [activeCroppingId, selectedElementId, setActiveCroppingId]);
+
+  useEffect(() => {
+    if (!activeCroppingId) return;
+    const onCropKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        e.preventDefault();
+        setActiveCroppingId(null);
+      }
+    };
+    window.addEventListener('keydown', onCropKey);
+    return () => window.removeEventListener('keydown', onCropKey);
+  }, [activeCroppingId, setActiveCroppingId]);
 
   // Live interaction feedback states
   const [activeAction, setActiveAction] = useState<'idle' | 'resizing' | 'moving'>('idle');
@@ -424,11 +471,88 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     [interactive, onSelectElement]
   );
 
+  // Interactive Crop Handle & Pan Dragging
+  const handleCropDragPointerDown = useCallback(
+    (
+      e: React.PointerEvent,
+      el: LayoutElement,
+      mode: ResizeHandle | 'pan'
+    ) => {
+      if (!interactive || !latestRef.current.onElementsChange) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const startClientX = e.clientX;
+      const startClientY = e.clientY;
+      const originCrop = normalizeCropRect(el.crop);
+      const baseElements = latestRef.current.elements.map((item) => ({ ...item }));
+      const elW = Math.max(20, el.w);
+      const elH = Math.max(20, el.h);
+      const minSpan = 0.1;
+      let startedHistory = false;
+
+      const onMove = (ev: PointerEvent) => {
+        const sc = latestRef.current.effectiveScale || 0.5;
+        const dxFrac = (ev.clientX - startClientX) / sc / elW;
+        const dyFrac = (ev.clientY - startClientY) / sc / elH;
+        if (!startedHistory && (Math.abs(ev.clientX - startClientX) > 2 || Math.abs(ev.clientY - startClientY) > 2)) {
+          startedHistory = true;
+          latestRef.current.onStartHistoryBatch?.();
+        }
+
+        let { top, right, bottom, left } = originCrop;
+
+        if (mode === 'pan') {
+          const spanX = 1 - left - right;
+          const spanY = 1 - top - bottom;
+          const nextLeft = clamp(left + dxFrac, 0, Math.max(0, 1 - spanX));
+          const nextTop = clamp(top + dyFrac, 0, Math.max(0, 1 - spanY));
+          left = nextLeft;
+          right = Math.max(0, 1 - nextLeft - spanX);
+          top = nextTop;
+          bottom = Math.max(0, 1 - nextTop - spanY);
+        } else {
+          if (mode.includes('w')) {
+            left = clamp(originCrop.left + dxFrac, 0, Math.max(0, 1 - originCrop.right - minSpan));
+          }
+          if (mode.includes('e')) {
+            right = clamp(originCrop.right - dxFrac, 0, Math.max(0, 1 - originCrop.left - minSpan));
+          }
+          if (mode.includes('n')) {
+            top = clamp(originCrop.top + dyFrac, 0, Math.max(0, 1 - originCrop.bottom - minSpan));
+          }
+          if (mode.includes('s')) {
+            bottom = clamp(originCrop.bottom - dyFrac, 0, Math.max(0, 1 - originCrop.top - minSpan));
+          }
+        }
+
+        const nextCrop = normalizeCropRect({ top, right, bottom, left });
+        const nextEls = baseElements.map((item) =>
+          item.id === el.id ? { ...item, crop: nextCrop } : item
+        );
+        latestRef.current.onElementsChange?.(nextEls);
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [interactive]
+  );
+
   // Direct Drag-to-Move (Freeform) or Drag-to-Swap Slot (Fix Auto Layout ON)
   const handleElementPointerDown = useCallback(
     (e: React.PointerEvent, el: LayoutElement) => {
       if (!interactive || !latestRef.current.onElementsChange) return;
       if (e.button !== 0 || isSpaceHeld || e.altKey) return;
+      if (activeCroppingId === el.id) {
+        e.stopPropagation();
+        return;
+      }
 
       // Never hijack clicks inside inline-editable text nodes
       const target = e.target as HTMLElement | null;
@@ -500,7 +624,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     },
-    [interactive, isSpaceHeld, onSelectElement]
+    [activeCroppingId, interactive, isSpaceHeld, onSelectElement]
   );
 
   const editableProps = (
@@ -615,20 +739,26 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const ratioLabel = `${(el.w / Math.max(1, el.h)).toFixed(2)}:1`;
 
       if (el.content.customImageDataUrl) {
+        const effectiveCrop = activeCroppingId === el.id ? undefined : el.crop;
         return (
-          <div className="w-full h-full relative overflow-hidden flex items-end justify-center">
-            <img
-              src={el.content.customImageDataUrl}
-              alt={el.content.mediaLabel || 'Placed photo'}
-              className={
-                isPortraitCutout && !el.photoFit
-                  ? 'w-full h-full object-contain object-bottom pointer-events-none select-none'
-                  : fitMode === 'contain'
-                  ? 'w-full h-full object-contain pointer-events-none select-none'
-                  : 'w-full h-full object-cover pointer-events-none select-none'
-              }
-              draggable={false}
-            />
+          <div className="w-full h-full relative overflow-hidden">
+            <div
+              className="flex items-end justify-center"
+              style={getCropInnerBoxStyle(effectiveCrop)}
+            >
+              <img
+                src={el.content.customImageDataUrl}
+                alt={el.content.mediaLabel || 'Placed photo'}
+                className={
+                  isPortraitCutout && !el.photoFit
+                    ? 'w-full h-full object-contain object-bottom pointer-events-none select-none'
+                    : fitMode === 'contain'
+                    ? 'w-full h-full object-contain pointer-events-none select-none'
+                    : 'w-full h-full object-cover pointer-events-none select-none'
+                }
+                draggable={false}
+              />
+            </div>
           </div>
         );
       }
@@ -735,17 +865,23 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const iconColor = el.textColorOverride || (el.customBgHex ? colors.text : colors.accent);
       const svgMarkup = buildFreeIconSvg(el.content.freeIconId, iconColor);
       const iconDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+      const effectiveCrop = activeCroppingId === el.id ? undefined : el.crop;
       return (
-        <div
-          className="w-full h-full flex items-center justify-center"
-          style={{ padding: el.fillType !== 'none' || el.customBgHex ? '16%' : '4%' }}
-        >
-          <img
-            src={iconDataUri}
-            alt={el.content.freeIconId || 'Icon'}
-            className="w-full h-full object-contain pointer-events-none select-none"
-            draggable={false}
-          />
+        <div className="w-full h-full relative overflow-hidden">
+          <div
+            className="flex items-center justify-center"
+            style={{
+              ...getCropInnerBoxStyle(effectiveCrop),
+              padding: el.fillType !== 'none' || el.customBgHex ? '16%' : '4%',
+            }}
+          >
+            <img
+              src={iconDataUri}
+              alt={el.content.freeIconId || 'Icon'}
+              className="w-full h-full object-contain pointer-events-none select-none"
+              draggable={false}
+            />
+          </div>
         </div>
       );
     }
@@ -754,17 +890,23 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     if (el.role === 'custom-svg' && el.content.customSvgVector) {
       const svgAsset = el.content.customSvgVector;
       const vectorDataUri = renderCustomSvgToDataUri(svgAsset);
+      const effectiveCrop = activeCroppingId === el.id ? undefined : el.crop;
       return (
-        <div
-          className="w-full h-full flex items-center justify-center"
-          style={{ padding: el.fillType !== 'none' || el.customBgHex ? '10%' : '2%' }}
-        >
-          <img
-            src={vectorDataUri}
-            alt={svgAsset.name || 'Custom SVG Vector'}
-            className="w-full h-full object-contain pointer-events-none select-none"
-            draggable={false}
-          />
+        <div className="w-full h-full relative overflow-hidden">
+          <div
+            className="flex items-center justify-center"
+            style={{
+              ...getCropInnerBoxStyle(effectiveCrop),
+              padding: el.fillType !== 'none' || el.customBgHex ? '10%' : '2%',
+            }}
+          >
+            <img
+              src={vectorDataUri}
+              alt={svgAsset.name || 'Custom SVG Vector'}
+              className="w-full h-full object-contain pointer-events-none select-none"
+              draggable={false}
+            />
+          </div>
         </div>
       );
     }
@@ -1806,20 +1948,26 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
       if (el.content.customImageDataUrl) {
         const fitMode = el.photoFit || (isPortraitCutout ? 'contain' : 'cover');
+        const effectiveCrop = activeCroppingId === el.id ? undefined : el.crop;
         return (
-          <div className="w-full h-full relative overflow-hidden flex items-end justify-center">
-            <img
-              src={el.content.customImageDataUrl}
-              alt={el.content.mediaLabel || 'Uploaded visual'}
-              className={
-                isPortraitCutout && !el.photoFit
-                  ? 'w-full h-full object-contain object-bottom pointer-events-none select-none'
-                  : fitMode === 'contain'
-                  ? 'w-full h-full object-contain pointer-events-none select-none'
-                  : 'w-full h-full object-cover pointer-events-none select-none'
-              }
-              draggable={false}
-            />
+          <div className="w-full h-full relative overflow-hidden">
+            <div
+              className="flex items-end justify-center"
+              style={getCropInnerBoxStyle(effectiveCrop)}
+            >
+              <img
+                src={el.content.customImageDataUrl}
+                alt={el.content.mediaLabel || 'Uploaded visual'}
+                className={
+                  isPortraitCutout && !el.photoFit
+                    ? 'w-full h-full object-contain object-bottom pointer-events-none select-none'
+                    : fitMode === 'contain'
+                    ? 'w-full h-full object-contain pointer-events-none select-none'
+                    : 'w-full h-full object-cover pointer-events-none select-none'
+                }
+                draggable={false}
+              />
+            </div>
           </div>
         );
       }
@@ -2088,46 +2236,49 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     // 7. ILLUSTRATION FRAME (Geometric Primitive Shapes)
     if (el.role === 'illustration-frame') {
       const prims = el.content.primitives || [];
+      const effectiveCrop = activeCroppingId === el.id ? undefined : el.crop;
       return (
         <div className="w-full h-full relative overflow-hidden">
-          <svg
-            className="w-full h-full"
-            viewBox={`0 0 ${el.w} ${el.h}`}
-            preserveAspectRatio="none"
-          >
-            {prims.map((p, idx) => {
-              const fill = getPrimitiveColor(p.colorRole, palette, colors.text);
-              const px = p.nx * el.w;
-              const py = p.ny * el.h;
-              const pw = p.nw * el.w;
-              const ph = p.nh * el.h;
-              if (p.kind === 'circle') {
-                const r = Math.min(pw, ph) / 2;
+          <div style={getCropInnerBoxStyle(effectiveCrop)}>
+            <svg
+              className="w-full h-full"
+              viewBox={`0 0 ${el.w} ${el.h}`}
+              preserveAspectRatio="none"
+            >
+              {prims.map((p, idx) => {
+                const fill = getPrimitiveColor(p.colorRole, palette, colors.text);
+                const px = p.nx * el.w;
+                const py = p.ny * el.h;
+                const pw = p.nw * el.w;
+                const ph = p.nh * el.h;
+                if (p.kind === 'circle') {
+                  const r = Math.min(pw, ph) / 2;
+                  return (
+                    <circle
+                      key={idx}
+                      cx={px + pw / 2}
+                      cy={py + ph / 2}
+                      r={r}
+                      fill={fill}
+                      opacity={p.opacity}
+                    />
+                  );
+                }
                 return (
-                  <circle
+                  <rect
                     key={idx}
-                    cx={px + pw / 2}
-                    cy={py + ph / 2}
-                    r={r}
+                    x={px}
+                    y={py}
+                    width={pw}
+                    height={ph}
+                    rx={p.kind === 'pill' ? ph / 2 : Math.min(12, dna.cornerRadius * 0.6)}
                     fill={fill}
                     opacity={p.opacity}
                   />
                 );
-              }
-              return (
-                <rect
-                  key={idx}
-                  x={px}
-                  y={py}
-                  width={pw}
-                  height={ph}
-                  rx={p.kind === 'pill' ? ph / 2 : Math.min(12, dna.cornerRadius * 0.6)}
-                  fill={fill}
-                  opacity={p.opacity}
-                />
-              );
-            })}
-          </svg>
+              })}
+            </svg>
+          </div>
           {el.content.eyebrow && (
             <div
               className="absolute top-0 left-0"
@@ -3061,6 +3212,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 e.stopPropagation();
                 onSelectElement?.(el.id);
               }}
+              onDoubleClick={(e) => {
+                if (!interactive || !isCroppableElement(el)) return;
+                e.stopPropagation();
+                onSelectElement?.(el.id);
+                setActiveCroppingId(el.id);
+              }}
               onDragOver={(e) => {
                 if (!interactive || !isPhotoFrame) return;
                 e.preventDefault();
@@ -3159,8 +3316,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           );
         })}
 
-        {/* INTERACTIVE SELECTION BOX + 8 RESIZE HANDLES OVERLAY */}
-        {interactive && selectedEl && !dragGhostOffset && (
+        {/* INTERACTIVE SELECTION BOX + 8 RESIZE HANDLES OVERLAY (hidden while cropping same element) */}
+        {interactive && selectedEl && !dragGhostOffset && activeCroppingId !== selectedEl.id && (
           <div
             className="pointer-events-none"
             style={{
@@ -3221,6 +3378,253 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               ))}
           </div>
         )}
+
+        {/* INTERACTIVE ON-CANVAS CROP MODE OVERLAY (Double-click any SVG, Photo, PNG, Icon, or Illustration) */}
+        {interactive &&
+          selectedEl &&
+          activeCroppingId === selectedEl.id &&
+          (() => {
+            const crop = normalizeCropRect(selectedEl.crop);
+            const cl = crop.left * selectedEl.w;
+            const ct = crop.top * selectedEl.h;
+            const cr = crop.right * selectedEl.w;
+            const cb = crop.bottom * selectedEl.h;
+            const cw = Math.max(12, selectedEl.w - cl - cr);
+            const ch = Math.max(12, selectedEl.h - ct - cb);
+            const placeToolbarAbove = selectedEl.y + selectedEl.h > canvasH - Math.round(90 * invScale);
+            const canReset =
+              hasActiveCrop(selectedEl.crop) ||
+              Boolean(selectedEl.content.customSvgVector?.originalViewBox);
+            const canAutoTrim =
+              (selectedEl.role === 'custom-svg' && Boolean(selectedEl.content.customSvgVector)) ||
+              Boolean(selectedEl.content.customImageDataUrl);
+            const cropHandleSize = Math.max(11, Math.round(12 * invScale));
+            const cropBorderW = Math.max(2, Math.round(2 * invScale));
+
+            return (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{
+                  position: 'absolute',
+                  left: `${selectedEl.x}px`,
+                  top: `${selectedEl.y}px`,
+                  width: `${selectedEl.w}px`,
+                  height: `${selectedEl.h}px`,
+                  zIndex: 35,
+                }}
+              >
+                {/* 4 Dimmed Mask Strips outside the active crop rectangle */}
+                <div
+                  className="pointer-events-none"
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    width: '100%',
+                    height: `${ct}px`,
+                    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+                  }}
+                />
+                <div
+                  className="pointer-events-none"
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: `${ct + ch}px`,
+                    width: '100%',
+                    height: `${cb}px`,
+                    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+                  }}
+                />
+                <div
+                  className="pointer-events-none"
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: `${ct}px`,
+                    width: `${cl}px`,
+                    height: `${ch}px`,
+                    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+                  }}
+                />
+                <div
+                  className="pointer-events-none"
+                  style={{
+                    position: 'absolute',
+                    left: `${cl + cw}px`,
+                    top: `${ct}px`,
+                    width: `${cr}px`,
+                    height: `${ch}px`,
+                    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+                  }}
+                />
+
+                {/* Active Bright Crop Window + Rule-of-Thirds + Pan Drag */}
+                <div
+                  onPointerDown={(e) => handleCropDragPointerDown(e, selectedEl, 'pan')}
+                  title="Drag to move crop window · Drag handles to trim edges"
+                  style={{
+                    position: 'absolute',
+                    left: `${cl}px`,
+                    top: `${ct}px`,
+                    width: `${cw}px`,
+                    height: `${ch}px`,
+                    border: `${cropBorderW}px solid #FFFFFF`,
+                    boxShadow: `0 0 0 ${Math.max(1, Math.round(1.5 * invScale))}px #2563EB`,
+                    cursor: 'grab',
+                  }}
+                >
+                  {/* Subtle Rule-of-Thirds Grid */}
+                  <div
+                    className="pointer-events-none"
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      backgroundImage:
+                        'linear-gradient(to right, transparent 33.2%, rgba(255,255,255,0.45) 33.3%, transparent 33.6%, transparent 66.5%, rgba(255,255,255,0.45) 66.6%, transparent 66.9%), linear-gradient(to bottom, transparent 33.2%, rgba(255,255,255,0.45) 33.3%, transparent 33.6%, transparent 66.5%, rgba(255,255,255,0.45) 66.6%, transparent 66.9%)',
+                    }}
+                  />
+
+                  {/* 8 High-Contrast Crop Handles */}
+                  {RESIZE_HANDLES.map((h) => {
+                    const isEdge = h.id === 'n' || h.id === 's' || h.id === 'e' || h.id === 'w';
+                    const isHorizEdge = h.id === 'n' || h.id === 's';
+                    const isVertEdge = h.id === 'e' || h.id === 'w';
+                    const wPx = isHorizEdge
+                      ? Math.max(24, Math.round(28 * invScale))
+                      : isVertEdge
+                      ? Math.max(7, Math.round(7 * invScale))
+                      : cropHandleSize;
+                    const hPx = isVertEdge
+                      ? Math.max(24, Math.round(28 * invScale))
+                      : isHorizEdge
+                      ? Math.max(7, Math.round(7 * invScale))
+                      : cropHandleSize;
+                    return (
+                      <div
+                        key={`crop-${h.id}`}
+                        onPointerDown={(e) => handleCropDragPointerDown(e, selectedEl, h.id)}
+                        title={`Crop (${h.id.toUpperCase()})`}
+                        style={{
+                          position: 'absolute',
+                          left: `${h.leftPct}%`,
+                          top: `${h.topPct}%`,
+                          width: `${wPx}px`,
+                          height: `${hPx}px`,
+                          transform: 'translate(-50%, -50%)',
+                          backgroundColor: isEdge ? '#FFFFFF' : '#2563EB',
+                          border: `${Math.max(1.5, Math.round(2 * invScale))}px solid ${
+                            isEdge ? '#2563EB' : '#FFFFFF'
+                          }`,
+                          borderRadius: `${Math.max(3, Math.round(3 * invScale))}px`,
+                          cursor: h.cursor,
+                          boxShadow: '0 2px 6px rgba(15,23,42,0.35)',
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+
+                {/* Floating Crop Action Bar (Auto-Trim / Reset / Done) */}
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    ...(placeToolbarAbove
+                      ? { bottom: `calc(100% + ${Math.round(14 * invScale)}px)` }
+                      : { top: `calc(100% + ${Math.round(14 * invScale)}px)` }),
+                    transform: 'translateX(-50%)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: `${Math.round(6 * invScale)}px`,
+                    padding: `${Math.round(5 * invScale)}px ${Math.round(8 * invScale)}px`,
+                    backgroundColor: '#0F172A',
+                    color: '#FFFFFF',
+                    borderRadius: `${Math.round(9 * invScale)}px`,
+                    boxShadow: '0 10px 28px rgba(15, 23, 42, 0.36)',
+                    whiteSpace: 'nowrap',
+                    fontFamily: 'Inter, sans-serif',
+                    fontSize: `${Math.round(12 * invScale)}px`,
+                    fontWeight: 600,
+                    zIndex: 40,
+                  }}
+                >
+                  <span
+                    style={{
+                      opacity: 0.72,
+                      paddingRight: `${Math.round(4 * invScale)}px`,
+                      fontSize: `${Math.round(11 * invScale)}px`,
+                    }}
+                  >
+                    Crop
+                  </span>
+                  {canAutoTrim && onAutoTrimElement && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAutoTrimElement(selectedEl.id);
+                      }}
+                      style={{
+                        padding: `${Math.round(4 * invScale)}px ${Math.round(9 * invScale)}px`,
+                        borderRadius: `${Math.round(6 * invScale)}px`,
+                        backgroundColor: 'rgba(255,255,255,0.14)',
+                        color: '#FFFFFF',
+                        cursor: 'pointer',
+                        border: 'none',
+                        fontSize: 'inherit',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Auto-Trim
+                    </button>
+                  )}
+                  {canReset && onResetElementCrop && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onResetElementCrop(selectedEl.id);
+                      }}
+                      style={{
+                        padding: `${Math.round(4 * invScale)}px ${Math.round(9 * invScale)}px`,
+                        borderRadius: `${Math.round(6 * invScale)}px`,
+                        backgroundColor: 'rgba(255,255,255,0.1)',
+                        color: '#E2E8F0',
+                        cursor: 'pointer',
+                        border: 'none',
+                        fontSize: 'inherit',
+                        fontWeight: 500,
+                      }}
+                    >
+                      Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveCroppingId(null);
+                    }}
+                    style={{
+                      padding: `${Math.round(4 * invScale)}px ${Math.round(10 * invScale)}px`,
+                      borderRadius: `${Math.round(6 * invScale)}px`,
+                      backgroundColor: '#2563EB',
+                      color: '#FFFFFF',
+                      cursor: 'pointer',
+                      border: 'none',
+                      fontSize: 'inherit',
+                      fontWeight: 600,
+                    }}
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
         {/* DESIGN X-RAY OVERLAY */}
         {showXRay && (
