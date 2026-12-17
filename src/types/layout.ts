@@ -113,7 +113,8 @@ export type ElementRole =
   | 'brand-swatches'
   | 'brand-type'
   | 'brand-grid'
-  | 'divider-numeral';
+  | 'divider-numeral'
+  | 'free-icon';
 
 export type TimelineTopology =
   | 'auto'
@@ -386,6 +387,14 @@ export interface ElementContent {
   mediaStyle?: 'editorial-frame' | 'device-mockup' | 'browser-ui' | 'architectural' | 'portrait-cutout';
   /** User-uploaded image/cutout PNG data URL for media placeholders */
   customImageDataUrl?: string;
+  /** Original untouched photo data URL saved prior to Auto Remove BG so user can restore or re-tune */
+  originalImageDataUrl?: string;
+  /** Whether Auto Remove BG has been applied to the placed photo */
+  bgRemoved?: boolean;
+  /** Sensitivity threshold used for Auto Remove BG (14..68) */
+  bgRemoveTolerance?: number;
+  /** Freely inserted vector icon identifier */
+  freeIconId?: string;
   /** Editorial display band treatment for bespoke typographic cover elements */
   displayBand?: 'ribbon' | 'lead' | 'minimal-tag';
   primitives?: GeometricShapePrimitive[];
@@ -431,11 +440,25 @@ export interface LayoutElement {
   fillType: ElementFillType;
   weightScore: number;
   align?: 'left' | 'center' | 'right';
+  /** Vertical text/content alignment inside the box */
+  vAlign?: 'top' | 'center' | 'bottom';
+  /** Free horizontal text offset inside box (px in 1920-space) */
+  textOffsetX?: number;
+  /** Free vertical text offset inside box (px in 1920-space) */
+  textOffsetY?: number;
   /** Per-element live editor overrides */
   fontScale?: number;
   headingFontOverride?: string;
   bodyFontOverride?: string;
   textColorOverride?: string;
+  /** Per-box custom background fill HEX (overrides palette fillType and auto-syncs HEX badge) */
+  customBgHex?: string;
+  /** Hides displayed #HEX specimen codes inside this box */
+  hideHexBadge?: boolean;
+  /** Freely added floating element (moves/resizes freely above boxes without Auto Layout seam coupling) */
+  freeform?: boolean;
+  /** Explicit stacking z-layer offset */
+  zIndex?: number;
   cornerRadiusOverride?: number;
   textTransform?: TextCaseMode;
   fontWeightOverride?: 'normal' | 'medium' | 'bold';

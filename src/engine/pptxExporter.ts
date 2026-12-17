@@ -8,7 +8,12 @@ import {
 import { getSlideDimensions } from './canvasMetrics';
 import { computeAdaptiveFontSize, getModularTypeScale } from './typographyEngine';
 import { contrastRatio } from './colorEngine';
-import { applyTextCase, resolveElementDisplayContent } from './colorSpecimenEngine';
+import {
+  applyTextCase,
+  getContrastColorsForHex,
+  resolveElementDisplayContent,
+} from './colorSpecimenEngine';
+import { buildFreeIconSvg } from './freeElementCatalog';
 
 const cleanHex = (hex: string) => hex.replace(/^#/, '').toUpperCase();
 
@@ -141,7 +146,11 @@ export async function exportSlidesToPptx(
     // 60% dominant slide background
     rawSlide.background = { color: cleanHex(palette.background) };
 
-    for (const rawEl of elements) {
+    const sortedElements = [...elements].sort(
+      (a, b) => (a.zIndex ?? (a.freeform ? 8 : 1)) - (b.zIndex ?? (b.freeform ? 8 : 1))
+    );
+
+    for (const rawEl of sortedElements) {
       const el: LayoutElement = {
         ...rawEl,
         content: resolveElementDisplayContent(rawEl, palette, specimenActive),
@@ -153,16 +162,20 @@ export async function exportSlidesToPptx(
         headingFont: el.headingFontOverride || slideDna.headingFont,
         bodyFont: el.bodyFontOverride || slideDna.bodyFont,
       };
-      const baseColors = resolveFillAndText(el.fillType, palette);
+      const customCol = el.customBgHex ? getContrastColorsForHex(el.customBgHex) : null;
+      const baseColors = customCol
+        ? { bg: customCol.bg, text: customCol.text, muted: customCol.muted, accent: customCol.accent }
+        : resolveFillAndText(el.fillType, palette);
       const colors = {
         ...baseColors,
         text: el.textColorOverride || baseColors.text,
         muted: el.textColorOverride || baseColors.muted,
       };
 
-      // Per-element wrapped addText applying case, weight, italic, underline, tracking, leading & RTL
+      // Per-element wrapped addText applying case, weight, italic, underline, tracking, leading, vAlign & RTL
       const pptxSlide = {
         addShape: rawSlide.addShape.bind(rawSlide),
+        addImage: rawSlide.addImage.bind(rawSlide),
         addText: (text: string | PptxGenJS.TextProps[], opts?: PptxGenJS.TextPropsOptions) => {
           const transformStr = (s: string) => {
             const trimmed = s.trim();
@@ -183,6 +196,14 @@ export async function exportSlidesToPptx(
           const nextOpts: PptxGenJS.TextPropsOptions = {
             ...opts,
             rtlMode: isRtl || undefined,
+            valign:
+              el.vAlign === 'top'
+                ? 'top'
+                : el.vAlign === 'center'
+                ? 'middle'
+                : el.vAlign === 'bottom'
+                ? 'bottom'
+                : opts?.valign,
             fontFace: isHexStr ? 'IBM Plex Mono' : opts?.fontFace,
             bold:
               el.fontWeightOverride === 'bold'
@@ -207,15 +228,35 @@ export async function exportSlidesToPptx(
 
       const padX = Math.round(Math.min(52, Math.max(24, el.w * 0.065)));
       const padY = Math.round(Math.min(44, Math.max(20, el.h * 0.08)));
-      const innerX = el.fillType === 'none' ? el.x : el.x + padX;
-      const innerY = el.fillType === 'none' ? el.y : el.y + padY;
-      const innerW = el.fillType === 'none' ? el.w : Math.max(40, el.w - padX * 2);
-      const innerH = el.fillType === 'none' ? el.h : Math.max(40, el.h - padY * 2);
+      const offX = el.textOffsetX || 0;
+      const offY = el.textOffsetY || 0;
+      const hasFill = Boolean(el.customBgHex || el.fillType !== 'none');
+      const innerX = (!hasFill ? el.x : el.x + padX) + offX;
+      const innerY = (!hasFill ? el.y : el.y + padY) + offY;
+      const innerW = !hasFill ? el.w : Math.max(40, el.w - padX * 2);
+      const innerH = !hasFill ? el.h : Math.max(40, el.h - padY * 2);
       const textAlign = el.align || (isRtl ? 'right' : 'left');
 
       // 1. Native background container shape (when filled)
       if (colors.bg) {
         addNativeContainerShape(pptx, rawSlide, el, slide, colors.bg, toX, toY);
+      }
+
+      // 1A. Free-Insert Vector Icon Sticker
+      if (el.role === 'free-icon') {
+        const iconColor = el.textColorOverride || (customCol ? customCol.text : palette.accent);
+        const svgData = `data:image/svg+xml;base64,${btoa(
+          unescape(encodeURIComponent(buildFreeIconSvg(el.content.freeIconId, iconColor)))
+        )}`;
+        const padIc = colors.bg ? Math.round(Math.min(el.w, el.h) * 0.16) : 4;
+        pptxSlide.addImage({
+          data: svgData,
+          x: toX(el.x + padIc),
+          y: toY(el.y + padIc),
+          w: toX(Math.max(16, el.w - padIc * 2)),
+          h: toY(Math.max(16, el.h - padIc * 2)),
+        });
+        continue;
       }
 
       // 1B. Universal Photo Frame Mode (Editorial / Bento box switched to Photo Frame)

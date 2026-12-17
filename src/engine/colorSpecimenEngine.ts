@@ -668,10 +668,52 @@ export function applyTextCase(
 }
 
 /**
+ * Computes WCAG-safe foreground, muted, and border colors for any user-selected custom box HEX.
+ */
+export function getContrastColorsForHex(hex: string): {
+  bg: string;
+  text: string;
+  muted: string;
+  accent: string;
+  isDarkBg: boolean;
+} {
+  const clean = hex.trim().startsWith('#') ? hex.trim().toUpperCase() : `#${hex.trim().toUpperCase()}`;
+  const m = clean.match(/^#([0-9A-F]{6})$/);
+  let r = 240;
+  let g = 240;
+  let b = 240;
+  if (m) {
+    r = parseInt(m[1].slice(0, 2), 16);
+    g = parseInt(m[1].slice(2, 4), 16);
+    b = parseInt(m[1].slice(4, 6), 16);
+  }
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const isDarkBg = lum < 0.52;
+  return {
+    bg: clean,
+    text: isDarkBg ? '#FFFFFF' : '#111315',
+    muted: isDarkBg ? '#E4E4E7' : '#525866',
+    accent: isDarkBg ? '#FFFFFF' : '#111315',
+    isDarkBg,
+  };
+}
+
+function stripHexIfHidden(content: ElementContent, hideHexBadge?: boolean): ElementContent {
+  if (!hideHexBadge) return content;
+  const next = { ...content };
+  const isHexLike = (val?: string) => Boolean(val && /^#[0-9A-Fa-f]{3,8}$/.test(val.trim()));
+  if (isHexLike(next.eyebrow)) next.eyebrow = undefined;
+  if (isHexLike(next.metricDelta)) next.metricDelta = undefined;
+  if (isHexLike(next.stepDate)) next.stepDate = undefined;
+  if (isHexLike(next.authorRole)) next.authorRole = undefined;
+  return next;
+}
+
+/**
  * Resolves the live display content for an element.
  * When `specimenMode` is true, any field NOT manually edited by the user
- * dynamically reflects the box's live surface color:
- * - Phase / Eyebrow / Step Date -> UPPERCASE #HEX
+ * dynamically reflects the box's live surface color (or `el.customBgHex` if customized):
+ * - Phase / Eyebrow / Step Date -> UPPERCASE #HEX (hidden cleanly if `el.hideHexBadge` is true)
  * - Title -> Color Name
  * - Body / Subtitle -> General Color Description
  */
@@ -680,32 +722,50 @@ export function resolveElementDisplayContent(
   palette: PaletteTokens,
   specimenMode: boolean
 ): ElementContent {
-  if (!specimenMode) return el.content;
-
   if (
     el.role === 'connector-rail' ||
     el.role === 'brand-swatches' ||
     el.role === 'brand-logo' ||
     el.role === 'brand-type' ||
-    el.role === 'brand-grid'
+    el.role === 'brand-grid' ||
+    el.role === 'free-icon'
   ) {
     return el.content;
   }
 
-  const { hex, isTransparent } = resolveElementSurfaceHex(el.fillType, palette);
-  const info = describeHexColor(hex, isTransparent);
+  // Even when Specimen Mode is OFF, honor customBgHex sync on existing #HEX slots & hideHexBadge
+  if (!specimenMode) {
+    let next = { ...el.content };
+    if (el.customBgHex) {
+      const upper = el.customBgHex.trim().toUpperCase();
+      if (next.eyebrow && /^#[0-9A-Fa-f]{3,8}$/.test(next.eyebrow.trim())) {
+        next.eyebrow = upper;
+      }
+      if (next.metricDelta && /^#[0-9A-Fa-f]{3,8}$/.test(next.metricDelta.trim())) {
+        next.metricDelta = upper;
+      }
+    }
+    return stripHexIfHidden(next, el.hideHexBadge);
+  }
+
+  const surfaceResolved = el.customBgHex
+    ? { hex: el.customBgHex.trim().toUpperCase(), isTransparent: false }
+    : resolveElementSurfaceHex(el.fillType, palette);
+  const info = describeHexColor(surfaceResolved.hex, surfaceResolved.isTransparent);
   const edited = new Set(el.editedFields || []);
   const next: ElementContent = { ...el.content };
 
-  // 1. Phase / Eyebrow slot -> UPPERCASE #HEX
+  // 1. Phase / Eyebrow slot -> UPPERCASE #HEX (unless hidden or manually edited)
   if (!edited.has('eyebrow')) {
-    next.eyebrow = info.hex;
+    next.eyebrow = el.hideHexBadge ? undefined : info.hex;
+  } else if (el.customBgHex && next.eyebrow && /^#[0-9A-Fa-f]{3,8}$/.test(next.eyebrow.trim())) {
+    next.eyebrow = el.hideHexBadge ? undefined : info.hex;
   }
   if (next.stepDate !== undefined && !edited.has('stepDate')) {
-    next.stepDate = info.hex;
+    next.stepDate = el.hideHexBadge ? undefined : info.hex;
   }
   if (next.authorRole !== undefined && !edited.has('authorRole')) {
-    next.authorRole = info.hex;
+    next.authorRole = el.hideHexBadge ? undefined : info.hex;
   }
 
   // 2. Role-aware Title & Description mapping
@@ -715,16 +775,18 @@ export function resolveElementDisplayContent(
     el.role === 'big-stat-mosaic'
   ) {
     if (!edited.has('metricLabel')) next.metricLabel = info.name;
-    if (next.metricDelta !== undefined && !edited.has('metricDelta')) next.metricDelta = info.hex;
+    if (next.metricDelta !== undefined && !edited.has('metricDelta')) {
+      next.metricDelta = el.hideHexBadge ? undefined : info.hex;
+    }
     if (next.title !== undefined && !edited.has('title')) next.title = info.name;
     if (next.body !== undefined && !edited.has('body')) next.body = info.description;
-    return next;
+    return stripHexIfHidden(next, el.hideHexBadge);
   }
 
   if (el.role === 'quote-block') {
     if (!edited.has('title')) next.title = info.description;
     if (!edited.has('author')) next.author = info.name;
-    return next;
+    return stripHexIfHidden(next, el.hideHexBadge);
   }
 
   if (
@@ -732,10 +794,12 @@ export function resolveElementDisplayContent(
     el.role === 'illustration-frame' ||
     el.role === 'device-mockup'
   ) {
-    if (!edited.has('mediaLabel')) next.mediaLabel = `${info.name} · ${info.hex}`;
+    if (!edited.has('mediaLabel')) {
+      next.mediaLabel = el.hideHexBadge ? info.name : `${info.name} · ${info.hex}`;
+    }
     if (next.title !== undefined && !edited.has('title')) next.title = info.name;
     if (next.body !== undefined && !edited.has('body')) next.body = info.description;
-    return next;
+    return stripHexIfHidden(next, el.hideHexBadge);
   }
 
   if (el.role === 'divider-numeral') {

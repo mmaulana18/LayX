@@ -22,7 +22,8 @@ import {
   solveElementResize,
   swapElementBounds,
 } from '../engine/autoLayoutSolver';
-import { resolveElementDisplayContent } from '../engine/colorSpecimenEngine';
+import { getContrastColorsForHex, resolveElementDisplayContent } from '../engine/colorSpecimenEngine';
+import { buildFreeIconSvg } from '../engine/freeElementCatalog';
 
 interface SlideCanvasProps {
   slide: GeneratedSlide;
@@ -57,7 +58,22 @@ const RESIZE_HANDLES: {
   { id: 'w', leftPct: 0, topPct: 50, cursor: 'ew-resize' },
 ];
 
-function resolveElementColors(fillType: ElementFillType, palette: PaletteTokens) {
+function resolveElementColors(
+  fillType: ElementFillType,
+  palette: PaletteTokens,
+  customBgHex?: string
+) {
+  if (customBgHex && customBgHex.trim()) {
+    const c = getContrastColorsForHex(customBgHex);
+    return {
+      bg: c.bg,
+      text: c.text,
+      muted: c.muted,
+      mutedOpacity: 0.85,
+      accent: c.accent,
+      isFilled: true,
+    };
+  }
   switch (fillType) {
     case 'accent':
       return {
@@ -185,6 +201,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         onStartHistoryBatch?.();
         onUpdateElementContent(elId, {
           customImageDataUrl: reader.result,
+          originalImageDataUrl: reader.result,
+          bgRemoved: false,
           mediaLabel: file.name,
         });
         onSelectElement?.(elId);
@@ -381,7 +399,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           latestRef.current.onStartHistoryBatch?.();
         }
         const res = solveElementResize(baseElements, el.id, handle, dx, dy, {
-          fixAutoLayout: latestRef.current.fixAutoLayout,
+          fixAutoLayout: el.freeform ? false : latestRef.current.fixAutoLayout,
           gutter: latestRef.current.gutter,
           margin: latestRef.current.margin,
           snap: 4,
@@ -440,7 +458,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         const dx = (ev.clientX - startClientX) / sc;
         const dy = (ev.clientY - startClientY) / sc;
 
-        if (!latestRef.current.fixAutoLayout) {
+        if (el.freeform || !latestRef.current.fixAutoLayout) {
           if (!startedHistory) {
             startedHistory = true;
             latestRef.current.onStartHistoryBatch?.();
@@ -529,7 +547,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       ...rawEl,
       content: resolveElementDisplayContent(rawEl, palette, specimenActive),
     };
-    const colors = resolveElementColors(el.fillType, palette);
+    const colors = resolveElementColors(el.fillType, palette, el.customBgHex);
     const fScale = el.fontScale ?? 1;
     const computeAdaptiveFontSize = (
       opts: Parameters<typeof rawComputeAdaptiveFontSize>[0]
@@ -543,15 +561,21 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         : el.align === 'right' || (!el.align && isRtl)
         ? 'items-end text-right'
         : 'items-start text-left';
+    const vJustifyClass =
+      el.vAlign === 'top'
+        ? 'justify-start gap-4'
+        : el.vAlign === 'center'
+        ? 'justify-center gap-4'
+        : el.vAlign === 'bottom'
+        ? 'justify-end gap-4'
+        : 'justify-between';
 
     const activeHeadingFont = el.headingFontOverride || dna.headingFont;
     const activeBodyFont = el.bodyFontOverride || dna.bodyFont;
     const activeTextColor = el.textColorOverride || colors.text;
     const activeMutedColor = el.textColorOverride || colors.muted;
     const isHexEyebrow =
-      specimenActive &&
-      !(el.editedFields || []).includes('eyebrow') &&
-      Boolean(el.content.eyebrow?.startsWith('#'));
+      Boolean(el.content.eyebrow && /^#[0-9A-Fa-f]{3,8}$/.test(el.content.eyebrow.trim()));
 
     const headingStyle: React.CSSProperties = {
       fontFamily: `'${activeHeadingFont}', sans-serif`,
@@ -705,6 +729,26 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
     }
 
+    // 0B. FREE-INSERT VECTOR ICON STICKER
+    if (el.role === 'free-icon') {
+      const iconColor = el.textColorOverride || (el.customBgHex ? colors.text : colors.accent);
+      const svgMarkup = buildFreeIconSvg(el.content.freeIconId, iconColor);
+      const iconDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+      return (
+        <div
+          className="w-full h-full flex items-center justify-center"
+          style={{ padding: el.fillType !== 'none' || el.customBgHex ? '16%' : '4%' }}
+        >
+          <img
+            src={iconDataUri}
+            alt={el.content.freeIconId || 'Icon'}
+            className="w-full h-full object-contain pointer-events-none select-none"
+            draggable={false}
+          />
+        </div>
+      );
+    }
+
     // 1. HEADER BLOCK
     if (el.role === 'header') {
       if (el.content.displayBand === 'minimal-tag') {
@@ -752,8 +796,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       });
       return (
         <div
-          className={`w-full h-full flex flex-col justify-between ${alignClass}`}
-          style={{ padding: el.fillType === 'none' ? '4px 0' : `${padY}px ${padX}px` }}
+          className={`w-full h-full flex flex-col ${vJustifyClass} ${alignClass}`}
+          style={{ padding: el.fillType === 'none' && !el.customBgHex ? '4px 0' : `${padY}px ${padX}px` }}
         >
           <div className={`flex flex-col gap-3 w-full ${alignClass}`}>
             {el.content.eyebrow && (
@@ -886,8 +930,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       const subSize = Math.round(Math.max(19, Math.min(27, titleSize * 0.38)));
       return (
         <div
-          className={`w-full h-full flex flex-col justify-between ${alignClass}`}
-          style={{ padding: el.fillType === 'none' ? '12px 4px' : `${padY + 8}px ${padX + 4}px` }}
+          className={`w-full h-full flex flex-col ${vJustifyClass} ${alignClass}`}
+          style={{ padding: el.fillType === 'none' && !el.customBgHex ? '12px 4px' : `${padY + 8}px ${padX + 4}px` }}
         >
           <div className={`flex flex-col gap-5 w-full ${alignClass}`}>
             {el.content.eyebrow && (
@@ -2836,7 +2880,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     const cardBodySize = Math.max(13, Math.round((el.h < 260 ? 18 : 22) * fScale));
     return (
       <div
-        className={`w-full h-full flex flex-col justify-between ${alignClass}`}
+        className={`w-full h-full flex flex-col ${vJustifyClass} ${alignClass}`}
         style={{ padding: `${padY}px ${padX}px` }}
       >
         <div className={`flex flex-col gap-3 w-full ${alignClass}`}>
@@ -2949,22 +2993,23 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
         {/* Slide Elements */}
         {elements.map((el) => {
-          const colors = resolveElementColors(el.fillType, palette);
+          const colors = resolveElementColors(el.fillType, palette, el.customBgHex);
           const isCoupled = coupledIds.includes(el.id);
           const isSwapTarget = swapTargetId === el.id;
           const isGhostDragging = dragGhostOffset?.id === el.id;
           const isPhotoFrame = isPhotoFrameEl(el);
           const isFileDropHot = fileDragOverId === el.id;
           const isPortraitCutout = el.content.mediaStyle === 'portrait-cutout';
+          const hasFill = Boolean(el.customBgHex || el.fillType !== 'none');
           const radius =
-            el.fillType === 'none' && (!isPhotoFrame || isPortraitCutout)
+            !hasFill && (!isPhotoFrame || isPortraitCutout)
               ? 0
               : el.cornerRadiusOverride !== undefined
               ? el.cornerRadiusOverride
               : dna.cornerRadius;
 
           const borderStyle =
-            el.fillType === 'none'
+            !hasFill
               ? 'none'
               : dna.surfaceStyle === 'outlined'
               ? `2px solid ${palette.border}`
@@ -2975,11 +3020,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               : 'none';
 
           const shadowStyle =
-            el.fillType !== 'none' && dna.surfaceStyle === 'elevated'
+            hasFill && dna.surfaceStyle === 'elevated'
               ? palette.isDark
                 ? '0 14px 36px rgba(0,0,0,0.45)'
                 : '0 14px 34px rgba(15,23,42,0.08)'
               : 'none';
+
+          const hasTextOffset = Boolean(el.textOffsetX || el.textOffsetY);
 
           return (
             <div
@@ -3024,7 +3071,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 width: `${el.w}px`,
                 height: `${el.h}px`,
                 backgroundColor:
-                  isPhotoFrame && !isPortraitCutout && el.fillType === 'none'
+                  isPhotoFrame && !isPortraitCutout && !hasFill
                     ? palette.surfaceAlt
                     : colors.bg,
                 borderRadius: `${radius}px`,
@@ -3036,7 +3083,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   ? `translate3d(${dragGhostOffset.dx}px, ${dragGhostOffset.dy}px, 0)`
                   : undefined,
                 opacity: isGhostDragging ? 0.78 : 1,
-                zIndex: isGhostDragging ? 25 : isFileDropHot ? 20 : isSwapTarget ? 15 : 1,
+                zIndex: isGhostDragging
+                  ? 25
+                  : isFileDropHot
+                  ? 20
+                  : isSwapTarget
+                  ? 15
+                  : el.zIndex ?? (el.freeform ? 8 : 1),
                 outline: isFileDropHot
                   ? `${strokeW * 2}px dashed #2563EB`
                   : isSwapTarget
@@ -3047,7 +3100,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 outlineOffset: isFileDropHot || isSwapTarget || isCoupled ? '2px' : '0px',
               }}
             >
-              {renderElementInner(el)}
+              {hasTextOffset ? (
+                <div
+                  className="w-full h-full"
+                  style={{
+                    transform: `translate(${el.textOffsetX || 0}px, ${el.textOffsetY || 0}px)`,
+                  }}
+                >
+                  {renderElementInner(el)}
+                </div>
+              ) : (
+                renderElementInner(el)
+              )}
 
               {/* Live Drag-and-Drop Photo Overlay */}
               {isFileDropHot && (

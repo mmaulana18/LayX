@@ -6,8 +6,13 @@ import {
   VisualDNA,
 } from '../types/layout';
 import { getSlideDimensions } from './canvasMetrics';
-import { applyTextCase, resolveElementDisplayContent } from './colorSpecimenEngine';
+import {
+  applyTextCase,
+  getContrastColorsForHex,
+  resolveElementDisplayContent,
+} from './colorSpecimenEngine';
 import { bindDataToCustomSvg, buildNativeChartSvg } from './svgChartEngine';
+import { buildFreeIconSvg } from './freeElementCatalog';
 
 function escXml(str: string): string {
   return String(str)
@@ -265,15 +270,18 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
       lineHeight: el.lineHeightOverride ?? opts.lineHeight,
     });
   };
+  const customResolved = el.customBgHex ? getContrastColorsForHex(el.customBgHex) : null;
   const resolved = resolveColors(el.fillType, palette);
-  const bg = resolved.bg;
-  const fg = el.textColorOverride || resolved.fg;
-  const muted = el.textColorOverride || resolved.muted;
+  const bg = customResolved ? customResolved.bg : resolved.bg;
+  const fg = el.textColorOverride || (customResolved ? customResolved.text : resolved.fg);
+  const muted = el.textColorOverride || (customResolved ? customResolved.muted : resolved.muted);
   const border = resolved.border;
   const r = Math.min(cornerRadius, Math.round(Math.min(el.w, el.h) / 4));
   const pad = el.w < 300 || el.h < 180 ? 22 : 34;
-  const ix = el.x + pad;
-  const iy = el.y + pad;
+  const offX = el.textOffsetX || 0;
+  const offY = el.textOffsetY || 0;
+  const ix = el.x + pad + offX;
+  const iy = el.y + pad + offY;
   const iw = Math.max(40, el.w - pad * 2);
   const ih = Math.max(40, el.h - pad * 2);
   const c = el.content;
@@ -291,6 +299,19 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
     parts.push(
       `<rect id="Surface" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" fill="${bg}"${strokeAttr} />`
     );
+  }
+
+  // Free-Insert Vector Icon Sticker
+  if (el.role === 'free-icon') {
+    const iconColor = el.textColorOverride || (customResolved ? customResolved.text : palette.accent);
+    const padIcon = bg !== 'none' ? Math.round(Math.min(el.w, el.h) * 0.16) : 4;
+    const iconSvg = buildFreeIconSvg(c.freeIconId, iconColor).replace(
+      /<svg\b/i,
+      `<svg x="${Math.round(el.x + padIcon)}" y="${Math.round(el.y + padIcon)}" width="${Math.max(16, Math.round(el.w - padIcon * 2))}" height="${Math.max(16, Math.round(el.h - padIcon * 2))}"`
+    );
+    parts.push(`<g id="Vector Icon">${iconSvg}</g>`);
+    parts.push('</g>');
+    return parts.join('');
   }
 
   // Universal Photo Frame Mode (Editorial / Bento box converted to Photo Frame)
@@ -1404,7 +1425,8 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
 function renderSlideGroupInner(slide: GeneratedSlide, slideIndex: number): string {
   const { width: slideW, height: slideH } = getSlideDimensions(slide.dimensions);
   const bg = slide.dna.palette.background;
-  const children = slide.elements
+  const children = [...slide.elements]
+    .sort((a, b) => (a.zIndex ?? (a.freeform ? 8 : 1)) - (b.zIndex ?? (b.freeform ? 8 : 1)))
     .map((el, idx) => renderElementSvg(el, slide, idx))
     .join('');
   const frameName = `Slide ${String(slideIndex + 1).padStart(2, '0')} - ${slide.name}`;
