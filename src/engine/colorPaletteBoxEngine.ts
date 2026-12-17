@@ -182,7 +182,7 @@ export function subdivideBoxIntoSwatchElements(
     normalizeHex6
   );
   const n = colors.length;
-  const gap = Math.max(0, Math.round(options.gap));
+  const rawGap = Math.max(-140, Math.min(72, Math.round(options.gap)));
   const baseZ = options.baseZIndex ?? 9;
   const tier = options.tier ?? 'secondary';
   const ts = Date.now();
@@ -204,11 +204,12 @@ export function subdivideBoxIntoSwatchElements(
     zIndex: baseZ + idx,
     tier,
     hierarchyTag: `Swatch · ${hex}`,
+    layerName: `Swatch ${hex}`,
     weightScore: 1.2,
     x: Math.round(x),
     y: Math.round(y),
-    w: Math.max(48, Math.round(w)),
-    h: Math.max(48, Math.round(h)),
+    w: Math.max(40, Math.round(w)),
+    h: Math.max(40, Math.round(h)),
     fillType: 'none',
     customBgHex: hex,
     cornerRadiusOverride: radiusOverride,
@@ -220,7 +221,7 @@ export function subdivideBoxIntoSwatchElements(
       showCmyk: options.showCmyk,
       showNames: options.showNames,
       labelPosition: options.labelPosition || defaultLabelPos,
-      swatchGap: gap,
+      swatchGap: rawGap,
       swatchRadius: radiusOverride,
     }),
     content: {
@@ -243,76 +244,92 @@ export function subdivideBoxIntoSwatchElements(
     ];
   }
 
+  // Helper: clamp negative gap so each visible step stays >= 24px and total span matches exact area
+  const clampGapForAxis = (totalSpan: number, count: number, desiredGap: number): number => {
+    if (count <= 1) return 0;
+    const minStep = 24;
+    // step = (totalSpan - (count - 1)*g)/count + g = (totalSpan + g)/count >= minStep => g >= minStep*count - totalSpan
+    const minSafeGap = Math.ceil(minStep * count - totalSpan);
+    const maxSafeGap = Math.floor((totalSpan - 32 * count) / (count - 1));
+    return Math.max(minSafeGap, Math.min(maxSafeGap, desiredGap));
+  };
+
   if (options.layout === 'rows') {
-    const sh = Math.max(44, (area.h - gap * (n - 1)) / n);
-    return colors.map((hex, i) =>
-      makeEl(0 + i, hex, area.x, area.y + i * (sh + gap), area.w, sh, options.radius, 'split-bar')
-    );
+    const effGap = clampGapForAxis(area.h, n, rawGap);
+    const sh = (area.h - effGap * (n - 1)) / n;
+    const stepY = sh + effGap;
+    return colors.map((hex, i) => {
+      const y = area.y + i * stepY;
+      const isLast = i === n - 1;
+      const exactH = isLast ? Math.max(40, area.y + area.h - y) : sh;
+      return makeEl(
+        i,
+        hex,
+        area.x,
+        y,
+        area.w,
+        exactH,
+        options.radius,
+        effGap < 0 ? 'top-left' : 'split-bar'
+      );
+    });
   }
 
   if (options.layout === 'grid') {
     const cols = n <= 2 ? n : n <= 4 ? 2 : 3;
     const rows = Math.ceil(n / cols);
-    const effGap = Math.max(8, gap);
-    const cw = (area.w - effGap * (cols - 1)) / cols;
-    const ch = (area.h - effGap * (rows - 1)) / rows;
+    const gapX = clampGapForAxis(area.w, cols, rawGap);
+    const gapY = clampGapForAxis(area.h, rows, rawGap);
+    const cw = (area.w - gapX * (cols - 1)) / cols;
+    const ch = (area.h - gapY * (rows - 1)) / rows;
     return colors.map((hex, i) => {
       const col = i % cols;
       const row = Math.floor(i / cols);
+      const x = area.x + col * (cw + gapX);
+      const y = area.y + row * (ch + gapY);
+      const exactW = col === cols - 1 ? Math.max(40, area.x + area.w - x) : cw;
+      const exactH = row === rows - 1 ? Math.max(40, area.y + area.h - y) : ch;
       return makeEl(
         i,
         hex,
-        area.x + col * (cw + effGap),
-        area.y + row * (ch + effGap),
-        cw,
-        ch,
+        x,
+        y,
+        exactW,
+        exactH,
         Math.max(12, options.radius),
-        'bottom-left'
+        gapY < 0 ? 'top-left' : 'bottom-left'
       );
     });
   }
 
   if (options.layout === 'circles') {
-    const effGap = Math.max(10, gap);
+    const effGap = clampGapForAxis(area.w, n, rawGap);
     const sw = (area.w - effGap * (n - 1)) / n;
-    return colors.map((hex, i) =>
-      makeEl(
-        i,
-        hex,
-        area.x + i * (sw + effGap),
-        area.y,
-        sw,
-        area.h,
-        999,
-        'below'
-      )
-    );
+    return colors.map((hex, i) => {
+      const x = area.x + i * (sw + effGap);
+      const exactW = i === n - 1 ? Math.max(40, area.x + area.w - x) : sw;
+      return makeEl(i, hex, x, area.y, exactW, area.h, 999, 'below');
+    });
   }
 
   if (options.layout === 'pills') {
-    const effGap = Math.max(10, gap);
+    const effGap = clampGapForAxis(area.w, n, rawGap);
     const sw = (area.w - effGap * (n - 1)) / n;
-    return colors.map((hex, i) =>
-      makeEl(
-        i,
-        hex,
-        area.x + i * (sw + effGap),
-        area.y,
-        sw,
-        area.h,
-        999,
-        'bottom-center'
-      )
-    );
+    return colors.map((hex, i) => {
+      const x = area.x + i * (sw + effGap);
+      const exactW = i === n - 1 ? Math.max(40, area.x + area.w - x) : sw;
+      return makeEl(i, hex, x, area.y, exactW, area.h, 999, 'bottom-center');
+    });
   }
 
   if (options.layout === 'hero-accent' && n > 1) {
-    const effGap = Math.max(8, gap);
-    const heroW = Math.max(72, (area.w - effGap) * 0.52);
-    const sideX = area.x + heroW + effGap;
-    const sideW = Math.max(72, area.w - heroW - effGap);
+    const gapX = Math.max(-48, Math.min(48, rawGap));
+    const heroW = Math.max(72, (area.w - gapX) * 0.52);
+    const sideX = area.x + heroW + gapX;
+    const sideW = Math.max(72, area.x + area.w - sideX);
     const restCount = n - 1;
-    const sideH = (area.h - effGap * (restCount - 1)) / restCount;
+    const gapY = clampGapForAxis(area.h, restCount, rawGap);
+    const sideH = (area.h - gapY * (restCount - 1)) / restCount;
     return colors.map((hex, i) => {
       if (i === 0) {
         return makeEl(
@@ -326,26 +343,29 @@ export function subdivideBoxIntoSwatchElements(
           'bottom-left'
         );
       }
+      const idxSide = i - 1;
+      const y = area.y + idxSide * (sideH + gapY);
+      const exactH = idxSide === restCount - 1 ? Math.max(40, area.y + area.h - y) : sideH;
       return makeEl(
         i,
         hex,
         sideX,
-        area.y + (i - 1) * (sideH + effGap),
+        y,
         sideW,
-        sideH,
+        exactH,
         options.radius,
-        'split-bar'
+        gapY < 0 ? 'top-left' : 'split-bar'
       );
     });
   }
 
-  // Default: 'columns' — exact area subdivision with zero overflow or clipping
-  const sw = (area.w - gap * (n - 1)) / n;
+  // Default: 'columns' — exact flush area subdivision for positive, zero, AND negative overlap gaps
+  const effGap = clampGapForAxis(area.w, n, rawGap);
+  const sw = (area.w - effGap * (n - 1)) / n;
   return colors.map((hex, i) => {
-    const x = area.x + i * (sw + gap);
-    // Snap final swatch width cleanly to right edge so rounding never leaves a gap or clip
+    const x = area.x + i * (sw + effGap);
     const isLast = i === n - 1;
-    const exactW = isLast ? Math.max(48, area.x + area.w - x) : sw;
+    const exactW = isLast ? Math.max(40, area.x + area.w - x) : sw;
     return makeEl(i, hex, x, area.y, exactW, area.h, options.radius, 'bottom-center');
   });
 }

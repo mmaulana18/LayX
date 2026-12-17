@@ -34,7 +34,11 @@ import { bindDataToCustomSvg, buildNativeChartSvg } from './svgChartEngine';
 
 const cleanHex = (hex: string) => hex.replace(/^#/, '').toUpperCase();
 
-function resolveFillAndText(fillType: ElementFillType, palette: PaletteTokens) {
+function resolveFillAndText(
+  fillType: ElementFillType,
+  palette: PaletteTokens,
+  inkTone?: LayoutElement['inkTone']
+) {
   switch (fillType) {
     case 'accent':
       return {
@@ -66,13 +70,38 @@ function resolveFillAndText(fillType: ElementFillType, palette: PaletteTokens) {
         accent: palette.accent,
       };
     case 'none':
-    default:
+    default: {
+      if (inkTone === 'accent') {
+        return {
+          bg: null,
+          text: palette.textOnAccent,
+          muted: palette.textOnAccent,
+          accent: palette.textOnAccent,
+        };
+      }
+      if (inkTone === 'accentSoft') {
+        return {
+          bg: null,
+          text: palette.textOnAccentSoft,
+          muted: palette.mutedOnSurface,
+          accent: palette.accent,
+        };
+      }
+      if (inkTone === 'surface') {
+        return {
+          bg: null,
+          text: palette.textOnSurface,
+          muted: palette.mutedOnSurface,
+          accent: palette.accent,
+        };
+      }
       return {
         bg: null,
         text: palette.textOnBg,
         muted: palette.mutedOnBg,
         accent: palette.accent,
       };
+    }
   }
 }
 
@@ -98,26 +127,52 @@ function addNativeContainerShape(
   const useRounded = elRadius > 0;
   const shapeType = useRounded ? pptx.ShapeType.roundRect : pptx.ShapeType.rect;
 
+  const opacityPct = el.effects?.opacity ?? 100;
+  const fillTransparency = opacityPct < 100 ? Math.max(0, Math.min(95, Math.round(100 - opacityPct))) : undefined;
+
   const opts: PptxGenJS.ShapeProps = {
     x: toX(el.x),
     y: toY(el.y),
     w: toX(el.w),
     h: toY(el.h),
-    fill: { color: cleanHex(bgHex) },
+    fill: { color: cleanHex(bgHex), ...(fillTransparency ? { transparency: fillTransparency } : {}) },
   };
 
   if (useRounded) {
     opts.rectRadius = computeRectRadiusFraction(elRadius, el.w, el.h);
   }
 
-  if (dna.surfaceStyle === 'outlined' || dna.surfaceStyle === 'elevated' || el.fillType === 'media') {
+  if (el.effects?.stroke?.enabled && el.effects.stroke.width > 0) {
+    opts.line = {
+      color: cleanHex(el.effects.stroke.color),
+      pt: Math.max(0.5, Number((el.effects.stroke.width * 0.75).toFixed(2))),
+      dashType:
+        el.effects.stroke.style === 'dashed'
+          ? 'dash'
+          : el.effects.stroke.style === 'dotted'
+          ? 'sysDot'
+          : 'solid',
+    };
+  } else if (dna.surfaceStyle === 'outlined' || dna.surfaceStyle === 'elevated' || el.fillType === 'media') {
     opts.line = {
       color: cleanHex(palette.border),
       pt: dna.surfaceStyle === 'outlined' ? 1.25 : 0.75,
     };
   }
 
-  if (dna.surfaceStyle === 'elevated') {
+  if (el.effects?.dropShadow?.enabled) {
+    const ds = el.effects.dropShadow;
+    const dist = Math.round(Math.hypot(ds.x, ds.y) * 0.5);
+    const angleDeg = Math.round(((Math.atan2(ds.y, ds.x) * 180) / Math.PI + 360) % 360);
+    opts.shadow = {
+      type: 'outer',
+      blur: Math.max(0, Math.round(ds.blur * 0.5)),
+      offset: dist,
+      angle: angleDeg,
+      color: cleanHex(ds.color),
+      opacity: Math.max(0.05, Math.min(1, ds.opacity / 100)),
+    };
+  } else if (dna.surfaceStyle === 'elevated') {
     opts.shadow = {
       type: 'outer',
       blur: 8,
@@ -169,6 +224,7 @@ export async function exportSlidesToPptx(
     );
 
     for (const rawEl of sortedElements) {
+      if (rawEl.hidden) continue;
       const el: LayoutElement = {
         ...rawEl,
         content: resolveElementDisplayContent(rawEl, palette, specimenActive),
@@ -183,7 +239,7 @@ export async function exportSlidesToPptx(
       const customCol = el.customBgHex ? getContrastColorsForHex(el.customBgHex) : null;
       const baseColors = customCol
         ? { bg: customCol.bg, text: customCol.text, muted: customCol.muted, accent: customCol.accent }
-        : resolveFillAndText(el.fillType, palette);
+        : resolveFillAndText(el.fillType, palette, el.inkTone);
       const colors = {
         ...baseColors,
         text: el.textColorOverride || baseColors.text,

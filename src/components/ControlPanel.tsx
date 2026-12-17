@@ -62,6 +62,7 @@ import {
   PageNumberPosition,
   ProportionSystem,
   QuoteTopology,
+  SavedColorPalette,
   SizeUnit,
   SlideArchetype,
   SlidePageNumberConfig,
@@ -158,6 +159,12 @@ interface ControlPanelProps {
   onOpenExploreWall: () => void;
   onSavePatternSpec: () => void;
   onOpenDocs: () => void;
+  savedPalettes: SavedColorPalette[];
+  onSaveColorPalette: (name: string, colors: string[]) => void;
+  onDeleteSavedPalette: (id: string) => void;
+  onApplyPaletteColorsToSlide: (colors: string[], name?: string) => void;
+  onApplyPaletteColorsToAllSlides: (colors: string[], name?: string) => void;
+  onApplySavedColorToSelection: (hex: string) => void;
 }
 
 const RAIL_ITEMS: {
@@ -338,6 +345,12 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onOpenExploreWall,
   onSavePatternSpec,
   onOpenDocs,
+  savedPalettes,
+  onSaveColorPalette,
+  onDeleteSavedPalette,
+  onApplyPaletteColorsToSlide,
+  onApplyPaletteColorsToAllSlides,
+  onApplySavedColorToSelection,
 }) => {
   // Pointsale-inspired 2-mode rail: Expanded (Icon + Label) vs Collapsed (Icon-only)
   const [railExpanded, setRailExpanded] = useState(true);
@@ -1814,6 +1827,92 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     )}
                   </div>
                 )}
+
+                {/* SAVED BRAND PALETTES (Persisted & Reusable Across All Pages & Canvas Elements) */}
+                <div className="pt-3 border-t border-border space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11.5px] font-semibold text-fg">
+                      Saved Palettes ({savedPalettes.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSaveColorPalette(`Deck Palette ${savedPalettes.length + 1}`, [
+                          dna.palette.accent,
+                          dna.palette.accentSoft,
+                          dna.palette.background,
+                          dna.palette.surface,
+                          dna.palette.textOnBg,
+                        ])
+                      }
+                      className="h-6 px-2 rounded bg-subtle border border-border hover:bg-muted text-[10.5px] font-medium text-fg flex items-center gap-1"
+                    >
+                      <BookmarkPlus className="w-3 h-3" />
+                      <span>Save Current</span>
+                    </button>
+                  </div>
+
+                  {savedPalettes.length === 0 ? (
+                    <p className="text-[11px] text-fg-subtle leading-relaxed">
+                      Customize any Color Palette on the canvas and click Save to reuse its colors across all pages and elements.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {savedPalettes.map((pal) => (
+                        <div
+                          key={pal.id}
+                          className="p-2 rounded-lg bg-subtle/60 border border-border space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[11px] font-semibold text-fg truncate">
+                              {pal.name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteSavedPalette(pal.id)}
+                              title="Delete Saved Palette"
+                              className="h-5 w-5 rounded flex items-center justify-center text-fg-subtle hover:text-danger hover:bg-subtle shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {pal.colors.map((hex, cIdx) => (
+                              <button
+                                key={`${pal.id}-${cIdx}`}
+                                type="button"
+                                onClick={() => onApplySavedColorToSelection(hex)}
+                                title={
+                                  selectedElement
+                                    ? `Apply ${hex} to selected element`
+                                    : `${hex} (select an element to apply)`
+                                }
+                                className="flex-1 h-6 rounded border border-border/70 hover:scale-105 transition-transform"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </div>
+                          <div className="grid grid-cols-2 gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onApplyPaletteColorsToSlide(pal.colors, pal.name)}
+                              className="h-6 rounded bg-surface border border-border hover:bg-muted text-[10px] font-medium text-fg"
+                            >
+                              Apply Slide
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onApplyPaletteColorsToAllSlides(pal.colors, pal.name)}
+                              className="h-6 rounded bg-select-soft text-select-text hover:opacity-90 text-[10px] font-semibold"
+                            >
+                              All Pages
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </>
             )}
 

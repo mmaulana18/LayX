@@ -411,6 +411,44 @@ export interface ColorPaletteConfig {
   swatchRadius: number;
 }
 
+export interface SavedColorPalette {
+  id: string;
+  name: string;
+  colors: string[];
+  createdAt: number;
+}
+
+export interface ElementShadowEffect {
+  enabled: boolean;
+  x: number;
+  y: number;
+  blur: number;
+  spread: number;
+  color: string;
+  opacity: number; // 0..100
+}
+
+export interface ElementStrokeEffect {
+  enabled: boolean;
+  width: number; // px (0.5..12)
+  color: string;
+  style: 'solid' | 'dashed' | 'dotted';
+  opacity: number; // 0..100
+}
+
+export interface ElementEffects {
+  /** Overall layer opacity 0..100 (default 100) */
+  opacity?: number;
+  dropShadow?: ElementShadowEffect;
+  innerShadow?: ElementShadowEffect;
+  /** CSS filter blur in px (0..60) */
+  layerBlur?: number;
+  /** Glassmorphism backdrop-filter blur in px (0..48) */
+  backgroundBlur?: number;
+  /** Optional custom border stroke */
+  stroke?: ElementStrokeEffect;
+}
+
 export type GradientKind = 'linear' | 'radial' | 'mesh';
 
 export interface GradientStop {
@@ -589,6 +627,16 @@ export interface LayoutElement {
   editedFields?: (keyof ElementContent)[];
   /** Non-destructive edge crop insets (0..1) for SVG vectors, icons, photos/PNGs, and illustrations */
   crop?: AssetCropRect;
+  /** Visual effects (Drop Shadow, Inner Shadow, Layer Blur, Background Blur, Opacity, Stroke) */
+  effects?: ElementEffects;
+  /** Layer visibility toggle (Layers panel) */
+  hidden?: boolean;
+  /** Layer lock toggle (prevents accidental drag/edit on canvas) */
+  locked?: boolean;
+  /** Custom user-assigned layer name in the Layers panel */
+  layerName?: string;
+  /** Preserves theme-reactive contrast ink when a text layer is separated from an accent/tinted box */
+  inkTone?: 'surface' | 'accent' | 'accentSoft';
   content: ElementContent;
 }
 
@@ -628,6 +676,8 @@ export interface GeneratedSlide {
   direction?: TextDirection;
   /** Flexible per-slide page numbering (hide on cover, Roman for intro, Arabic for main content) */
   pageNumber?: SlidePageNumberConfig;
+  /** Indicates card containers and text blocks have been separated into independent layers */
+  layersSeparated?: boolean;
   dna: VisualDNA;
   elements: LayoutElement[];
   guides: GuideOverlayData;

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlignCenter,
   AlignCenterHorizontal,
@@ -20,23 +20,26 @@ import {
   ArrowUpToLine,
   BarChart3,
   Bold,
+  BookmarkPlus,
+  Check,
   Columns2,
   CopyPlus,
   Crop,
   FileCode2,
+  Globe,
   Group,
   Hash,
   Image as ImageIcon,
   Italic,
-  LayoutGrid,
+  Layers,
   Lock,
   MoveUpRight,
   Palette,
   RotateCcw,
   Rows2,
   Scissors,
+  Sparkles,
   Square,
-  Table2,
   Trash2,
   Underline,
   Ungroup,
@@ -46,11 +49,13 @@ import {
 import {
   ColorPaletteLayoutStyle,
   ElementContent,
+  ElementEffects,
   ElementFillType,
   GeneratedSlide,
   GradientFillConfig,
   GradientKind,
   LayoutElement,
+  SavedColorPalette,
   SwatchLabelPosition,
   TableStyleConfig,
   TextCaseMode,
@@ -70,6 +75,14 @@ import { FREE_ICON_CATALOG } from '../engine/freeElementCatalog';
 import { MAX_EDITABLE_SVG_COLORS } from '../engine/customSvgVectorEngine';
 import { hasActiveCrop, isCroppableElement } from '../engine/assetCropEngine';
 import { resolveElementSurfaceHex } from '../engine/colorSpecimenEngine';
+import {
+  DEFAULT_DROP_SHADOW,
+  DEFAULT_INNER_SHADOW,
+  DEFAULT_STROKE_EFFECT,
+  ESSENTIAL_EFFECT_PRESETS,
+  hasActiveEffects,
+} from '../engine/effectsEngine';
+import { canDetachBoxAndText } from '../engine/layerSystemEngine';
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
@@ -80,6 +93,8 @@ export interface PropertyInspectorProps {
   croppingElementId: string | null;
   isRemovingBg: boolean;
   isTrimmingAsset: boolean;
+  viewMode?: 'properties' | 'effects';
+  savedPalettes: SavedColorPalette[];
   onClose: () => void;
   onClearSelection: () => void;
   onNumericGeometryChange: (id: string, field: 'x' | 'y' | 'w' | 'h', val: number) => void;
@@ -89,6 +104,7 @@ export interface PropertyInspectorProps {
   onUpdateElementFill: (id: string, fill: ElementFillType) => void;
   onUpdateElementCustomColor: (id: string, hex: string) => void;
   onConvertBoxToPalette: (id: string, count?: number, layout?: ColorPaletteLayoutStyle) => void;
+  onConvertSelectedSwatchesToMode: (mode: 'shape' | 'photo-frame') => void;
   onReflowSelectedSwatches: (opts: {
     layout?: ColorPaletteLayoutStyle;
     count?: number;
@@ -97,7 +113,11 @@ export interface PropertyInspectorProps {
     colors?: string[];
     labelPosition?: SwatchLabelPosition;
   }) => void;
+  onSaveColorPalette: (name: string, colors: string[]) => void;
+  onApplyPaletteColorsToSlide: (colors: string[], name?: string) => void;
+  onApplyPaletteColorsToAllSlides: (colors: string[], name?: string) => void;
   onDetachElementText: (id: string) => void;
+  onDetachElementLayers: (id: string) => void;
   onSplitElement: (id: string, direction: 'horizontal' | 'vertical') => void;
   onArrangeElements: (op: 'front' | 'forward' | 'backward' | 'back', ids?: string[]) => void;
   onAlignElements: (
@@ -144,6 +164,8 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
   croppingElementId,
   isRemovingBg,
   isTrimmingAsset,
+  viewMode = 'properties',
+  savedPalettes,
   onClose,
   onNumericGeometryChange,
   onPatchElement,
@@ -152,8 +174,13 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
   onUpdateElementFill,
   onUpdateElementCustomColor,
   onConvertBoxToPalette,
+  onConvertSelectedSwatchesToMode,
   onReflowSelectedSwatches,
+  onSaveColorPalette,
+  onApplyPaletteColorsToSlide,
+  onApplyPaletteColorsToAllSlides,
   onDetachElementText,
+  onDetachElementLayers,
   onSplitElement,
   onArrangeElements,
   onAlignElements,
@@ -174,13 +201,562 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
   onPushHistory,
   onShowToast,
 }) => {
-  if (selectedElements.length === 0) return null;
+  const [savePaletteName, setSavePaletteName] = useState('');
+  const [savedJustNow, setSavedJustNow] = useState(false);
+
+  if (selectedElements.length === 0) {
+    return (
+      <aside className="w-[272px] shrink-0 bg-raised border-l border-border flex flex-col h-full select-none z-20">
+        <div className="h-10 px-3.5 border-b border-border flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-1.5">
+            {viewMode === 'effects' ? (
+              <Sparkles className="w-3.5 h-3.5 text-fg-muted" />
+            ) : (
+              <Layers className="w-3.5 h-3.5 text-fg-muted" />
+            )}
+            <span className="text-[12px] font-semibold text-fg">
+              {viewMode === 'effects' ? 'Effects & Stroke' : 'Properties'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Hide Panel"
+            className="h-6 w-6 rounded flex items-center justify-center text-fg-subtle hover:text-fg hover:bg-subtle"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
+          <div className="w-9 h-9 rounded-lg bg-subtle border border-border flex items-center justify-center text-fg-subtle">
+            {viewMode === 'effects' ? (
+              <Sparkles className="w-4 h-4" />
+            ) : (
+              <Square className="w-4 h-4" />
+            )}
+          </div>
+          <p className="text-[12px] font-medium text-fg">No object selected</p>
+          <p className="text-[11px] text-fg-subtle leading-relaxed">
+            {viewMode === 'effects'
+              ? 'Select any box, photo, swatch, or text on the canvas to apply Drop Shadow, Inner Shadow, Blur, or Border Stroke.'
+              : 'Click any element on the canvas to inspect layout, fill, typography, or container modes.'}
+          </p>
+        </div>
+      </aside>
+    );
+  }
 
   const isMulti = selectedElements.length > 1;
   const el = selectedElements[0];
   const allAreSwatches = selectedElements.every((item) => item.boxMode === 'color-palette');
   const anyGrouped = selectedElements.some((item) => Boolean(item.groupId));
   const ids = selectedElements.map((item) => item.id);
+
+  const patchEffectsForSelection = (updater: (prev: ElementEffects) => ElementEffects | undefined) => {
+    if (isMulti) {
+      onPatchMultipleElements(ids, (item) => ({
+        effects: updater(item.effects || {}),
+      }));
+    } else {
+      onPatchElement(el.id, {
+        effects: updater(el.effects || {}),
+      });
+    }
+  };
+
+  const renderSavedPaletteColorBar = (onPickHex: (hex: string) => void) => {
+    if (!savedPalettes || savedPalettes.length === 0) return null;
+    return (
+      <div className="space-y-1.5 pt-1">
+        <div className="text-[10px] font-medium text-fg-subtle uppercase tracking-wider">
+          Saved Brand Palettes
+        </div>
+        <div className="space-y-1.5 max-h-28 overflow-y-auto pr-0.5">
+          {savedPalettes.map((pal) => (
+            <div key={pal.id} className="space-y-0.5">
+              <div className="text-[10px] text-fg-muted truncate">{pal.name}</div>
+              <div className="flex items-center gap-1 flex-wrap">
+                {pal.colors.map((hex, cIdx) => {
+                  const norm = normalizeHex6(hex);
+                  return (
+                    <button
+                      key={`${pal.id}-${cIdx}`}
+                      type="button"
+                      onClick={() => onPickHex(norm)}
+                      title={`${pal.name}: ${norm}`}
+                      className="h-5 w-5 rounded border border-border hover:scale-110 transition-transform shrink-0"
+                      style={{ backgroundColor: norm }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const renderEffectsSection = () => {
+    const fx: ElementEffects = el.effects || {};
+    const opacityVal = fx.opacity ?? 100;
+    const drop = fx.dropShadow;
+    const inner = fx.innerShadow;
+    const stroke = fx.stroke;
+    const layerBlur = fx.layerBlur ?? 0;
+    const bgBlur = fx.backgroundBlur ?? 0;
+    const activeAny = hasActiveEffects(fx);
+
+    return (
+      <div className="p-3.5 space-y-3">
+        <SectionLabel
+          title="Effects & Stroke"
+          right={
+            activeAny ? (
+              <button
+                type="button"
+                onClick={() => patchEffectsForSelection(() => undefined)}
+                className="text-[10.5px] text-fg-muted hover:text-fg"
+              >
+                Reset
+              </button>
+            ) : undefined
+          }
+        />
+
+        {/* Quick Essential Presets */}
+        <div className="grid grid-cols-3 gap-1">
+          {ESSENTIAL_EFFECT_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              title={preset.description}
+              onClick={() => {
+                onPushHistory();
+                patchEffectsForSelection(() => structuredClone(preset.effects));
+              }}
+              className="h-6.5 px-1.5 rounded bg-subtle border border-border hover:bg-muted text-[10px] font-medium text-fg truncate transition-colors"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Opacity */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[10.5px]">
+            <span className="text-fg-subtle">Opacity</span>
+            <span className="font-studio-mono text-fg tabular-nums">{Math.round(opacityVal)}%</span>
+          </div>
+          <input
+            type="range"
+            min={5}
+            max={100}
+            step={1}
+            value={opacityVal}
+            onChange={(e) => {
+              const val = clamp(Number(e.target.value), 5, 100);
+              patchEffectsForSelection((prev) => ({ ...prev, opacity: val }));
+            }}
+            className="w-full accent-fg h-1.5"
+          />
+        </div>
+
+        {/* Drop Shadow */}
+        <div className="rounded-md border border-border bg-subtle/40 p-2 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-fg">Drop Shadow</span>
+            <button
+              type="button"
+              onClick={() => {
+                onPushHistory();
+                patchEffectsForSelection((prev) => ({
+                  ...prev,
+                  dropShadow: prev.dropShadow?.enabled
+                    ? { ...prev.dropShadow, enabled: false }
+                    : { ...(prev.dropShadow || DEFAULT_DROP_SHADOW), enabled: true },
+                }));
+              }}
+              className={`h-5 px-2 rounded text-[10px] font-semibold transition-colors ${
+                drop?.enabled
+                  ? 'bg-inverse text-inverse-fg'
+                  : 'bg-subtle border border-border text-fg-muted hover:text-fg'
+              }`}
+            >
+              {drop?.enabled ? 'On' : 'Add'}
+            </button>
+          </div>
+          {drop?.enabled && (
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-4 gap-1 font-studio-mono text-[10px]">
+                {(
+                  [
+                    { key: 'x', label: 'X', min: -120, max: 120 },
+                    { key: 'y', label: 'Y', min: -120, max: 120 },
+                    { key: 'blur', label: 'Blur', min: 0, max: 160 },
+                    { key: 'spread', label: 'Spr', min: -60, max: 60 },
+                  ] as const
+                ).map((f) => (
+                  <label
+                    key={f.key}
+                    className="flex flex-col gap-0.5 px-1.5 py-1 rounded bg-surface border border-border"
+                  >
+                    <span className="text-[9px] text-fg-subtle">{f.label}</span>
+                    <input
+                      type="number"
+                      min={f.min}
+                      max={f.max}
+                      value={drop[f.key]}
+                      onChange={(e) => {
+                        const v = clamp(Number(e.target.value) || 0, f.min, f.max);
+                        patchEffectsForSelection((prev) => ({
+                          ...prev,
+                          dropShadow: {
+                            ...(prev.dropShadow || DEFAULT_DROP_SHADOW),
+                            enabled: true,
+                            [f.key]: v,
+                          },
+                        }));
+                      }}
+                      className="w-full bg-transparent text-fg outline-none tabular-nums"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <label className="h-6.5 w-7 rounded border border-border bg-surface flex items-center justify-center cursor-pointer overflow-hidden shrink-0">
+                  <input
+                    type="color"
+                    value={normalizeHex6(drop.color)}
+                    onChange={(e) => {
+                      const c = e.target.value.toUpperCase();
+                      patchEffectsForSelection((prev) => ({
+                        ...prev,
+                        dropShadow: {
+                          ...(prev.dropShadow || DEFAULT_DROP_SHADOW),
+                          enabled: true,
+                          color: c,
+                        },
+                      }));
+                    }}
+                    className="w-6 h-6 border-0 bg-transparent cursor-pointer p-0"
+                  />
+                </label>
+                <div className="flex-1 flex items-center gap-1.5">
+                  <input
+                    type="range"
+                    min={2}
+                    max={100}
+                    value={drop.opacity}
+                    onChange={(e) => {
+                      const op = clamp(Number(e.target.value), 2, 100);
+                      patchEffectsForSelection((prev) => ({
+                        ...prev,
+                        dropShadow: {
+                          ...(prev.dropShadow || DEFAULT_DROP_SHADOW),
+                          enabled: true,
+                          opacity: op,
+                        },
+                      }));
+                    }}
+                    className="flex-1 accent-fg h-1.5"
+                  />
+                  <span className="font-studio-mono text-[10px] text-fg-muted w-7 text-right tabular-nums">
+                    {drop.opacity}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Inner Shadow */}
+        <div className="rounded-md border border-border bg-subtle/40 p-2 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-fg">Inner Shadow</span>
+            <button
+              type="button"
+              onClick={() => {
+                onPushHistory();
+                patchEffectsForSelection((prev) => ({
+                  ...prev,
+                  innerShadow: prev.innerShadow?.enabled
+                    ? { ...prev.innerShadow, enabled: false }
+                    : { ...(prev.innerShadow || DEFAULT_INNER_SHADOW), enabled: true },
+                }));
+              }}
+              className={`h-5 px-2 rounded text-[10px] font-semibold transition-colors ${
+                inner?.enabled
+                  ? 'bg-inverse text-inverse-fg'
+                  : 'bg-subtle border border-border text-fg-muted hover:text-fg'
+              }`}
+            >
+              {inner?.enabled ? 'On' : 'Add'}
+            </button>
+          </div>
+          {inner?.enabled && (
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-4 gap-1 font-studio-mono text-[10px]">
+                {(
+                  [
+                    { key: 'x', label: 'X', min: -80, max: 80 },
+                    { key: 'y', label: 'Y', min: -80, max: 80 },
+                    { key: 'blur', label: 'Blur', min: 0, max: 100 },
+                    { key: 'spread', label: 'Spr', min: -40, max: 40 },
+                  ] as const
+                ).map((f) => (
+                  <label
+                    key={f.key}
+                    className="flex flex-col gap-0.5 px-1.5 py-1 rounded bg-surface border border-border"
+                  >
+                    <span className="text-[9px] text-fg-subtle">{f.label}</span>
+                    <input
+                      type="number"
+                      min={f.min}
+                      max={f.max}
+                      value={inner[f.key]}
+                      onChange={(e) => {
+                        const v = clamp(Number(e.target.value) || 0, f.min, f.max);
+                        patchEffectsForSelection((prev) => ({
+                          ...prev,
+                          innerShadow: {
+                            ...(prev.innerShadow || DEFAULT_INNER_SHADOW),
+                            enabled: true,
+                            [f.key]: v,
+                          },
+                        }));
+                      }}
+                      className="w-full bg-transparent text-fg outline-none tabular-nums"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <label className="h-6.5 w-7 rounded border border-border bg-surface flex items-center justify-center cursor-pointer overflow-hidden shrink-0">
+                  <input
+                    type="color"
+                    value={normalizeHex6(inner.color)}
+                    onChange={(e) => {
+                      const c = e.target.value.toUpperCase();
+                      patchEffectsForSelection((prev) => ({
+                        ...prev,
+                        innerShadow: {
+                          ...(prev.innerShadow || DEFAULT_INNER_SHADOW),
+                          enabled: true,
+                          color: c,
+                        },
+                      }));
+                    }}
+                    className="w-6 h-6 border-0 bg-transparent cursor-pointer p-0"
+                  />
+                </label>
+                <div className="flex-1 flex items-center gap-1.5">
+                  <input
+                    type="range"
+                    min={2}
+                    max={100}
+                    value={inner.opacity}
+                    onChange={(e) => {
+                      const op = clamp(Number(e.target.value), 2, 100);
+                      patchEffectsForSelection((prev) => ({
+                        ...prev,
+                        innerShadow: {
+                          ...(prev.innerShadow || DEFAULT_INNER_SHADOW),
+                          enabled: true,
+                          opacity: op,
+                        },
+                      }));
+                    }}
+                    className="flex-1 accent-fg h-1.5"
+                  />
+                  <span className="font-studio-mono text-[10px] text-fg-muted w-7 text-right tabular-nums">
+                    {inner.opacity}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Layer Blur & Glass Background Blur */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10.5px]">
+              <span className="text-fg-subtle">Layer Blur</span>
+              <span className="font-studio-mono text-fg tabular-nums">{layerBlur}px</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={60}
+              step={1}
+              value={layerBlur}
+              onChange={(e) => {
+                const v = clamp(Number(e.target.value), 0, 60);
+                patchEffectsForSelection((prev) => ({ ...prev, layerBlur: v }));
+              }}
+              className="w-full accent-fg h-1.5"
+            />
+          </div>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10.5px]">
+              <span className="text-fg-subtle">Glass Blur</span>
+              <span className="font-studio-mono text-fg tabular-nums">{bgBlur}px</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={48}
+              step={1}
+              value={bgBlur}
+              onChange={(e) => {
+                const v = clamp(Number(e.target.value), 0, 48);
+                patchEffectsForSelection((prev) => ({ ...prev, backgroundBlur: v }));
+              }}
+              className="w-full accent-fg h-1.5"
+            />
+          </div>
+        </div>
+
+        {/* Border Stroke */}
+        <div className="rounded-md border border-border bg-subtle/40 p-2 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-fg">Border Stroke</span>
+            <button
+              type="button"
+              onClick={() => {
+                onPushHistory();
+                patchEffectsForSelection((prev) => ({
+                  ...prev,
+                  stroke: prev.stroke?.enabled
+                    ? { ...prev.stroke, enabled: false }
+                    : { ...(prev.stroke || DEFAULT_STROKE_EFFECT), enabled: true },
+                }));
+              }}
+              className={`h-5 px-2 rounded text-[10px] font-semibold transition-colors ${
+                stroke?.enabled
+                  ? 'bg-inverse text-inverse-fg'
+                  : 'bg-subtle border border-border text-fg-muted hover:text-fg'
+              }`}
+            >
+              {stroke?.enabled ? 'On' : 'Add'}
+            </button>
+          </div>
+          {stroke?.enabled && (
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-3 gap-1">
+                <label className="flex items-center justify-between px-1.5 h-6.5 rounded bg-surface border border-border font-studio-mono text-[10px]">
+                  <span className="text-fg-subtle">W</span>
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={16}
+                    step={0.5}
+                    value={stroke.width}
+                    onChange={(e) => {
+                      const w = clamp(Number(e.target.value) || 1, 0.5, 16);
+                      patchEffectsForSelection((prev) => ({
+                        ...prev,
+                        stroke: { ...(prev.stroke || DEFAULT_STROKE_EFFECT), enabled: true, width: w },
+                      }));
+                    }}
+                    className="w-9 text-right bg-transparent text-fg outline-none tabular-nums"
+                  />
+                </label>
+                <select
+                  value={stroke.style}
+                  onChange={(e) => {
+                    const styleVal = e.target.value as 'solid' | 'dashed' | 'dotted';
+                    patchEffectsForSelection((prev) => ({
+                      ...prev,
+                      stroke: {
+                        ...(prev.stroke || DEFAULT_STROKE_EFFECT),
+                        enabled: true,
+                        style: styleVal,
+                      },
+                    }));
+                  }}
+                  className="col-span-2 h-6.5 px-1.5 rounded bg-surface border border-border text-[10.5px] text-fg outline-none"
+                >
+                  <option value="solid">Solid</option>
+                  <option value="dashed">Dashed</option>
+                  <option value="dotted">Dotted</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <label className="h-6.5 w-7 rounded border border-border bg-surface flex items-center justify-center cursor-pointer overflow-hidden shrink-0">
+                  <input
+                    type="color"
+                    value={normalizeHex6(stroke.color)}
+                    onChange={(e) => {
+                      const c = e.target.value.toUpperCase();
+                      patchEffectsForSelection((prev) => ({
+                        ...prev,
+                        stroke: {
+                          ...(prev.stroke || DEFAULT_STROKE_EFFECT),
+                          enabled: true,
+                          color: c,
+                        },
+                      }));
+                    }}
+                    className="w-6 h-6 border-0 bg-transparent cursor-pointer p-0"
+                  />
+                </label>
+                <div className="flex-1 flex items-center gap-1.5">
+                  <input
+                    type="range"
+                    min={5}
+                    max={100}
+                    value={stroke.opacity}
+                    onChange={(e) => {
+                      const op = clamp(Number(e.target.value), 5, 100);
+                      patchEffectsForSelection((prev) => ({
+                        ...prev,
+                        stroke: {
+                          ...(prev.stroke || DEFAULT_STROKE_EFFECT),
+                          enabled: true,
+                          opacity: op,
+                        },
+                      }));
+                    }}
+                    className="flex-1 accent-fg h-1.5"
+                  />
+                  <span className="font-studio-mono text-[10px] text-fg-muted w-7 text-right tabular-nums">
+                    {stroke.opacity}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // Dedicated Effects Tab view (opened manually via Right Rail Effects button)
+  if (viewMode === 'effects') {
+    return (
+      <aside className="w-[272px] shrink-0 bg-raised border-l border-border flex flex-col h-full select-none z-20">
+        <div className="h-10 px-3.5 border-b border-border flex items-center justify-between shrink-0 gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Sparkles className="w-3.5 h-3.5 text-select-text shrink-0" />
+            <span className="text-[12px] font-semibold text-fg truncate">
+              {isMulti ? `Effects (${selectedElements.length} Objects)` : `Effects · ${el.hierarchyTag}`}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Hide Effects Panel"
+            className="h-6 w-6 rounded flex items-center justify-center text-fg-subtle hover:text-fg hover:bg-subtle"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto">{renderEffectsSection()}</div>
+      </aside>
+    );
+  }
 
   // =========================================================================
   // MULTI-SELECTION INSPECTOR (includes Smart Multi-Swatch Palette Reflow!)
@@ -265,11 +841,38 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
           {/* SMART MULTI-SWATCH PALETTE STUDIO (when multiple Color Swatch shapes are selected) */}
           {allAreSwatches && (
             <div className="p-3.5 space-y-3">
+              {/* Convert Multi-Selected Palette Area back to Shape or Photo Frame! */}
+              <div>
+                <div className="text-[10.5px] text-fg-subtle mb-1">Convert Area Mode</div>
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-subtle border border-border">
+                  <button
+                    type="button"
+                    onClick={() => onConvertSelectedSwatchesToMode('shape')}
+                    className="h-7 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 text-fg-muted hover:text-fg hover:bg-surface/70 transition-colors"
+                  >
+                    <Square className="w-3 h-3" />
+                    <span>Shape</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onConvertSelectedSwatchesToMode('photo-frame')}
+                    className="h-7 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 text-fg-muted hover:text-fg hover:bg-surface/70 transition-colors"
+                  >
+                    <ImageIcon className="w-3 h-3" />
+                    <span>Photo</span>
+                  </button>
+                  <div className="h-7 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 bg-inverse text-inverse-fg shadow-xs">
+                    <Palette className="w-3 h-3" />
+                    <span>Palette</span>
+                  </div>
+                </div>
+              </div>
+
               <SectionLabel
                 title="Palette Swatches"
                 right={
                   <span className="text-[10px] text-fg-subtle">
-                    Click 1 swatch to customize freely
+                    Click 1 to edit
                   </span>
                 }
               />
@@ -304,7 +907,9 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                             opt.id === 'circles'
                               ? 'below'
                               : opt.id === 'rows'
-                              ? 'split-bar'
+                              ? activeGap < 0
+                                ? 'top-left'
+                                : 'split-bar'
                               : opt.id === 'grid' || opt.id === 'hero-accent'
                               ? 'bottom-left'
                               : 'bottom-center',
@@ -343,21 +948,25 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                 </div>
               </div>
 
-              {/* Gap & Corner Radius */}
+              {/* Negative Overlap Gap & Corner Radius */}
               <div className="grid grid-cols-2 gap-2">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10.5px] text-fg-subtle">Gap (px)</span>
+                  <span className="text-[10.5px] text-fg-subtle">Gap / Overlap (px)</span>
                   <input
                     type="number"
-                    min={0}
-                    max={40}
+                    min={-140}
+                    max={72}
                     step={4}
                     value={activeGap}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextGap = clamp(Number(e.target.value) || 0, -140, 72);
                       onReflowSelectedSwatches({
-                        gap: clamp(Number(e.target.value) || 0, 0, 40),
-                      })
-                    }
+                        gap: nextGap,
+                        ...(nextGap < 0 && activeLayout === 'rows' && activeLabelPos === 'split-bar'
+                          ? { labelPosition: 'top-left' }
+                          : {}),
+                      });
+                    }}
                     className="h-7 px-2 rounded bg-subtle border border-border font-studio-mono text-[11px] text-fg outline-none tabular-nums"
                   />
                 </label>
@@ -381,6 +990,37 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                     className="h-7 px-2 rounded bg-subtle border border-border font-studio-mono text-[11px] text-fg outline-none tabular-nums"
                   />
                 </label>
+              </div>
+
+              {/* Quick Overlap / Spacing Shortcuts (Flush to edges!) */}
+              <div className="grid grid-cols-4 gap-1">
+                {[
+                  { label: '−44', g: -44 },
+                  { label: '−24', g: -24 },
+                  { label: '0', g: 0 },
+                  { label: '+12', g: 12 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    title={preset.g < 0 ? `Overlap cards by ${Math.abs(preset.g)}px (flush edges)` : `Gap ${preset.g}px`}
+                    onClick={() =>
+                      onReflowSelectedSwatches({
+                        gap: preset.g,
+                        ...(preset.g < 0 && activeLayout === 'rows' && activeLabelPos === 'split-bar'
+                          ? { labelPosition: 'top-left' }
+                          : {}),
+                      })
+                    }
+                    className={`h-6.5 rounded font-studio-mono text-[10px] font-medium border transition-colors ${
+                      activeGap === preset.g
+                        ? 'bg-surface border-fg text-fg'
+                        : 'bg-subtle border-border text-fg-muted hover:text-fg'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
               </div>
 
               {/* Quick Shape Radius Shortcuts */}
@@ -413,7 +1053,7 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                 ))}
               </div>
 
-              {/* Editable Swatch Colors + Presets */}
+              {/* Editable Swatch Colors + Presets (including Saved Palettes!) */}
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[10.5px] text-fg-subtle">Colors</span>
@@ -428,20 +1068,38 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                         });
                         return;
                       }
+                      if (v.startsWith('saved:')) {
+                        const foundSaved = savedPalettes.find((p) => p.id === v.slice(6));
+                        if (foundSaved) {
+                          onReflowSelectedSwatches({ colors: [...foundSaved.colors] });
+                        }
+                        return;
+                      }
                       const found = CURATED_PALETTE_BOX_PRESETS.find((p) => p.name === v);
                       if (found) {
                         onReflowSelectedSwatches({ colors: [...found.colors] });
                       }
                     }}
-                    className="h-6 px-1.5 rounded bg-subtle border border-border text-[10.5px] text-fg outline-none"
+                    className="h-6 px-1.5 rounded bg-subtle border border-border text-[10.5px] text-fg outline-none max-w-[140px]"
                   >
                     <option value="">Load Preset…</option>
                     <option value="__deck__">Sync Deck Palette</option>
-                    {CURATED_PALETTE_BOX_PRESETS.map((p) => (
-                      <option key={p.name} value={p.name}>
-                        {p.name}
-                      </option>
-                    ))}
+                    {savedPalettes.length > 0 && (
+                      <optgroup label="Saved Brand Palettes">
+                        {savedPalettes.map((p) => (
+                          <option key={p.id} value={`saved:${p.id}`}>
+                            ★ {p.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="Curated Presets">
+                      {CURATED_PALETTE_BOX_PRESETS.map((p) => (
+                        <option key={p.name} value={p.name}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -471,6 +1129,67 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                       </label>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Save Custom Palette & Apply Across Slide / All Pages */}
+              <div className="rounded-md border border-border bg-subtle/50 p-2 space-y-2">
+                <div className="text-[10px] font-semibold text-fg-muted uppercase tracking-wider">
+                  Save &amp; Apply Brand Palette
+                </div>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    placeholder="Palette name…"
+                    value={savePaletteName}
+                    onChange={(e) => setSavePaletteName(e.target.value)}
+                    className="flex-1 min-w-0 h-7 px-2 rounded bg-surface border border-border text-[11px] text-fg outline-none placeholder:text-fg-subtle"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleanColors = activeColors.map((c) => normalizeHex6(c));
+                      onSaveColorPalette(
+                        savePaletteName.trim() || `Brand Palette ${savedPalettes.length + 1}`,
+                        cleanColors
+                      );
+                      setSavePaletteName('');
+                      setSavedJustNow(true);
+                      setTimeout(() => setSavedJustNow(false), 1800);
+                    }}
+                    className="h-7 px-2.5 rounded bg-inverse text-inverse-fg text-[10.5px] font-semibold flex items-center gap-1 shrink-0 hover:opacity-90"
+                  >
+                    {savedJustNow ? <Check className="w-3 h-3" /> : <BookmarkPlus className="w-3 h-3" />}
+                    <span>{savedJustNow ? 'Saved' : 'Save'}</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onApplyPaletteColorsToSlide(
+                        activeColors.map((c) => normalizeHex6(c)),
+                        savePaletteName.trim() || 'Custom Palette'
+                      )
+                    }
+                    className="h-6.5 rounded bg-surface border border-border hover:bg-muted text-[10.5px] font-medium text-fg flex items-center justify-center gap-1"
+                  >
+                    <Palette className="w-3 h-3" />
+                    <span>Apply Slide</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onApplyPaletteColorsToAllSlides(
+                        activeColors.map((c) => normalizeHex6(c)),
+                        savePaletteName.trim() || 'Custom Palette'
+                      )
+                    }
+                    className="h-6.5 rounded bg-select-soft text-select-text hover:opacity-90 text-[10.5px] font-semibold flex items-center justify-center gap-1"
+                  >
+                    <Globe className="w-3 h-3" />
+                    <span>All Pages</span>
+                  </button>
                 </div>
               </div>
 
@@ -609,6 +1328,9 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Multi-Selection Effects & Stroke */}
+          {renderEffectsSection()}
         </div>
       </aside>
     );
@@ -857,6 +1579,18 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
               )}
             </div>
           </div>
+
+          {/* Detach Box & Text into Separate Layers */}
+          {canDetachBoxAndText(el) && (
+            <button
+              type="button"
+              onClick={() => onDetachElementLayers(el.id)}
+              className="w-full h-7 rounded bg-subtle border border-border hover:bg-muted text-[11px] font-medium text-fg flex items-center justify-center gap-1.5"
+            >
+              <Scissors className="w-3 h-3 text-select-text" />
+              <span>Separate Box &amp; Text Layers</span>
+            </button>
+          )}
         </div>
 
         {/* 4A. COLOR SWATCH STUDIO (Single customizable Swatch Shape — Img 4 & 5 Freedom!) */}
@@ -930,6 +1664,19 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                 </div>
               </div>
             </div>
+
+            {renderSavedPaletteColorBar((nextHex) =>
+              onPatchElement(el.id, {
+                customBgHex: nextHex,
+                hierarchyTag: `Swatch · ${nextHex}`,
+                paletteBox: {
+                  ...activePaletteBox,
+                  colors: isSingleSwatch
+                    ? [nextHex]
+                    : [nextHex, ...activePaletteBox.colors.slice(1)],
+                },
+              })
+            )}
 
             {/* Optional Color Name (e.g. "Royal Blue", "Portland Orange") */}
             {isSingleSwatch && (
@@ -1110,13 +1857,35 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                     const reader = new FileReader();
                     reader.onload = () => {
                       if (typeof reader.result === 'string') {
-                        onUpdateElementContent(el.id, {
-                          customImageDataUrl: reader.result,
-                          originalImageDataUrl: reader.result,
-                          bgRemoved: false,
-                          mediaLabel: file.name,
+                        const isAlphaFormat =
+                          file.type === 'image/png' ||
+                          file.type === 'image/webp' ||
+                          file.type === 'image/svg+xml' ||
+                          file.type === 'image/gif' ||
+                          /\.(png|webp|svg|gif)$/i.test(file.name);
+                        onPatchElement(el.id, {
+                          boxMode: 'photo-frame',
+                          ...(isAlphaFormat
+                            ? {
+                                fillType: 'none',
+                                customBgHex: undefined,
+                                gradient: undefined,
+                                photoFit: 'contain',
+                              }
+                            : {}),
+                          content: {
+                            ...el.content,
+                            customImageDataUrl: reader.result,
+                            originalImageDataUrl: reader.result,
+                            bgRemoved: false,
+                            mediaLabel: file.name,
+                          },
                         });
-                        onShowToast(`Placed photo "${file.name}"`);
+                        onShowToast(
+                          isAlphaFormat
+                            ? `Placed transparent "${file.name}"`
+                            : `Placed photo "${file.name}"`
+                        );
                       }
                     };
                     reader.readAsDataURL(file);
@@ -1543,6 +2312,8 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                     </button>
                   )}
                 </div>
+
+                {renderSavedPaletteColorBar((hex) => onUpdateElementCustomColor(el.id, hex))}
               </>
             )}
 
@@ -1949,8 +2720,46 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
                 />
               </div>
             </div>
+
+            {/* Text Color + Saved Brand Palette Chips */}
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <label className="flex-1 h-7 px-2 rounded bg-subtle border border-border flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="color"
+                    value={normalizeHex6(el.textColorOverride || slide.dna.palette.textOnSurface)}
+                    onFocus={onPushHistory}
+                    onChange={(e) =>
+                      onPatchElement(el.id, {
+                        textColorOverride: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="w-4 h-4 rounded-sm border-0 bg-transparent cursor-pointer p-0"
+                  />
+                  <span className="text-[10.5px] text-fg-subtle">Text</span>
+                  <span className="font-studio-mono text-[10.5px] text-fg ml-auto">
+                    {(el.textColorOverride || 'Auto').toUpperCase()}
+                  </span>
+                </label>
+                {el.textColorOverride && (
+                  <button
+                    type="button"
+                    onClick={() => onPatchElement(el.id, { textColorOverride: undefined })}
+                    className="h-7 px-2 rounded bg-subtle text-[10.5px] text-fg-muted hover:text-fg"
+                  >
+                    Auto
+                  </button>
+                )}
+              </div>
+              {renderSavedPaletteColorBar((hex) =>
+                onPatchElement(el.id, { textColorOverride: hex })
+              )}
+            </div>
           </div>
         )}
+
+        {/* 7. ESSENTIAL EFFECTS & STROKE STUDIO */}
+        {renderEffectsSection()}
       </div>
     </aside>
   );

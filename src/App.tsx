@@ -87,6 +87,7 @@ import {
   LayoutLocks,
   LayoutStructure,
   ProportionSystem,
+  SavedColorPalette,
   SlideArchetype,
   SlidePageNumberConfig,
   SwatchLabelPosition,
@@ -116,6 +117,17 @@ import {
   subdivideBoxIntoSwatchElements,
 } from './engine/colorPaletteBoxEngine';
 import { PropertyInspector } from './components/PropertyInspector';
+import { LayersPanel } from './components/LayersPanel';
+import {
+  buildPaletteTokensFromCustomColors,
+  loadSavedColorPalettes,
+  persistSavedColorPalettes,
+} from './engine/savedPaletteEngine';
+import {
+  canDetachBoxAndText,
+  detachElementIntoSeparateLayers,
+  explodeSlideIntoSeparateLayers,
+} from './engine/layerSystemEngine';
 import {
   DEFAULT_PAGE_NUMBER_CONFIG,
   computeDeckPageNumbers,
@@ -239,22 +251,24 @@ function loadInitialState(): PersistedState {
   }
 
   const deckDNA = createInitialDNA();
-  const initialSlide = generateUniqueSlide(
-    {
-      canvasMode: 'presentation',
-      archetype: 'cover',
-      structure: 'editorial',
-      proportionSystem: 'golden',
-      bentoCount: 5,
-      bentoHeader: 'top',
-      focalPreference: 'typography',
-      contextSpec: {
-        ...createDefaultContextSpec(),
-        coverTopology: 'color-block-mosaic',
+  const initialSlide = explodeSlideIntoSeparateLayers(
+    generateUniqueSlide(
+      {
+        canvasMode: 'presentation',
+        archetype: 'cover',
+        structure: 'editorial',
+        proportionSystem: 'golden',
+        bentoCount: 5,
+        bentoHeader: 'top',
+        focalPreference: 'typography',
+        contextSpec: {
+          ...createDefaultContextSpec(),
+          coverTopology: 'color-block-mosaic',
+        },
+        dna: deckDNA,
       },
-      dna: deckDNA,
-    },
-    []
+      []
+    )
   );
 
   return {
@@ -317,7 +331,13 @@ export default function App() {
     elementId: string | null;
   } | null>(null);
   const [activeRailTab, setActiveRailTab] = useState<ControlRailTab | null>(null);
-  const [showInspector, setShowInspector] = useState(true);
+  const [activeRightTab, setActiveRightTab] = useState<'properties' | 'layers' | 'effects' | null>(null);
+  const [savedPalettes, setSavedPalettes] = useState<SavedColorPalette[]>(() =>
+    loadSavedColorPalettes()
+  );
+  useEffect(() => {
+    persistSavedColorPalettes(savedPalettes);
+  }, [savedPalettes]);
   const [filmstripMode, setFilmstripMode] = useState<FilmstripMode>('compact');
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [isRemovingBg, setIsRemovingBg] = useState(false);
@@ -564,13 +584,13 @@ export default function App() {
       if (curDir === 'rtl') {
         finalElements = mirrorElementsHorizontal(finalElements, curDims.width, 'rtl');
       }
-      const finalizedSlide: GeneratedSlide = {
+      const finalizedSlide: GeneratedSlide = explodeSlideIntoSeparateLayers({
         ...regenerated,
         dimensions: curDims,
         direction: curDir,
         specimenMode: activeSlide.specimenMode,
         elements: finalElements,
-      };
+      });
 
       setSlides((prev) =>
         prev.map((s) => {
@@ -607,22 +627,24 @@ export default function App() {
 
       if (activeSlide.overrideDNA) {
         if (geometryChanged) {
-          const regen = generateUniqueSlide(
-            {
-              canvasMode: activeSlide.canvasMode,
-              archetype: activeSlide.archetype,
-              structure: activeSlide.structure,
-              proportionSystem: activeSlide.proportionSystem,
-              bentoCount: activeSlide.bentoCount,
-              bentoHeader: activeSlide.bentoHeader,
-              focalPreference: activeSlide.focalPreference,
-              contextSpec: activeSlide.contextSpec || createDefaultContextSpec(),
-              dna: merged,
-            },
-            [],
-            activeSlide.id,
-            true,
-            activeSlide.seed
+          const regen = explodeSlideIntoSeparateLayers(
+            generateUniqueSlide(
+              {
+                canvasMode: activeSlide.canvasMode,
+                archetype: activeSlide.archetype,
+                structure: activeSlide.structure,
+                proportionSystem: activeSlide.proportionSystem,
+                bentoCount: activeSlide.bentoCount,
+                bentoHeader: activeSlide.bentoHeader,
+                focalPreference: activeSlide.focalPreference,
+                contextSpec: activeSlide.contextSpec || createDefaultContextSpec(),
+                dna: merged,
+              },
+              [],
+              activeSlide.id,
+              true,
+              activeSlide.seed
+            )
           );
           setSlides((prev) => prev.map((s) => (s.id === activeSlide.id ? regen : s)));
         } else {
@@ -636,22 +658,24 @@ export default function App() {
           prev.map((s) => {
             if (s.overrideDNA) return s;
             if (geometryChanged && s.id === activeSlide.id) {
-              return generateUniqueSlide(
-                {
-                  canvasMode: s.canvasMode,
-                  archetype: s.archetype,
-                  structure: s.structure,
-                  proportionSystem: s.proportionSystem,
-                  bentoCount: s.bentoCount,
-                  bentoHeader: s.bentoHeader,
-                  focalPreference: s.focalPreference,
-                  contextSpec: s.contextSpec || createDefaultContextSpec(),
-                  dna: merged,
-                },
-                [],
-                s.id,
-                false,
-                s.seed
+              return explodeSlideIntoSeparateLayers(
+                generateUniqueSlide(
+                  {
+                    canvasMode: s.canvasMode,
+                    archetype: s.archetype,
+                    structure: s.structure,
+                    proportionSystem: s.proportionSystem,
+                    bentoCount: s.bentoCount,
+                    bentoHeader: s.bentoHeader,
+                    focalPreference: s.focalPreference,
+                    contextSpec: s.contextSpec || createDefaultContextSpec(),
+                    dna: merged,
+                  },
+                  [],
+                  s.id,
+                  false,
+                  s.seed
+                )
               );
             }
             return { ...s, dna: structuredClone(merged) };
@@ -735,21 +759,23 @@ export default function App() {
       bentoCount?: number;
     }) => {
       pushHistory();
-      const newSlide = generateUniqueSlide(
-        {
-          canvasMode: opts.canvasMode,
-          archetype: opts.archetype,
-          structure: opts.structure,
-          proportionSystem: activeSlide.proportionSystem,
-          bentoCount: opts.bentoCount ?? activeSlide.bentoCount,
-          bentoHeader: activeSlide.bentoHeader,
-          focalPreference: activeSlide.focalPreference,
-          contextSpec: createDefaultContextSpec(),
-          dna: deckDNA,
-        },
-        recentSignatures,
-        undefined,
-        false
+      const newSlide = explodeSlideIntoSeparateLayers(
+        generateUniqueSlide(
+          {
+            canvasMode: opts.canvasMode,
+            archetype: opts.archetype,
+            structure: opts.structure,
+            proportionSystem: activeSlide.proportionSystem,
+            bentoCount: opts.bentoCount ?? activeSlide.bentoCount,
+            bentoHeader: activeSlide.bentoHeader,
+            focalPreference: activeSlide.focalPreference,
+            contextSpec: createDefaultContextSpec(),
+            dna: deckDNA,
+          },
+          recentSignatures,
+          undefined,
+          false
+        )
       );
       setSlides((prev) => [...prev, newSlide]);
       setActiveSlideId(newSlide.id);
@@ -1089,20 +1115,30 @@ export default function App() {
       } else if (kind === 'photo') {
         const w = Math.round(dims.width * 0.28);
         const h = Math.round(dims.height * 0.42);
+        const hasUploadedImg = Boolean(opts?.imageDataUrl);
+        const isAlphaImg =
+          hasUploadedImg &&
+          (Boolean(opts?.fileName && /\.(png|webp|svg|gif)$/i.test(opts.fileName)) ||
+            Boolean(opts?.imageDataUrl?.startsWith('data:image/png')) ||
+            Boolean(opts?.imageDataUrl?.startsWith('data:image/webp')) ||
+            Boolean(opts?.imageDataUrl?.startsWith('data:image/svg')) ||
+            Boolean(opts?.imageDataUrl?.startsWith('data:image/gif')));
         newEl = {
           id,
           role: 'media-placeholder',
           boxMode: 'photo-frame',
+          photoFit: isAlphaImg ? 'contain' : 'cover',
           freeform: true,
           zIndex: nextZ,
           tier: 'secondary',
-          hierarchyTag: 'Free · Photo',
+          hierarchyTag: isAlphaImg ? 'Free · Transparent Image' : 'Free · Photo',
+          layerName: opts?.fileName || 'Photo Frame',
           weightScore: 2,
           x: Math.round((dims.width - w) / 2) + offsetJitter,
           y: Math.round((dims.height - h) / 2) + offsetJitter,
           w,
           h,
-          fillType: 'surfaceAlt',
+          fillType: hasUploadedImg ? 'none' : 'surfaceAlt',
           content: {
             mediaLabel: opts?.fileName || 'Drop Photo Here',
             mediaRatio: `${(w / h).toFixed(2)}:1`,
@@ -1899,7 +1935,6 @@ export default function App() {
         )
       );
       setSelectedElementIds(newSwatches.map((sw) => sw.id));
-      setShowInspector(true);
       showToast(
         newSwatches.length === 1
           ? 'Shape converted to Color Swatch — customize radius, color & codes freely'
@@ -1907,6 +1942,290 @@ export default function App() {
       );
     },
     [activeSlide.dna.palette, activeSlide.elements, activeSlide.id, pushHistory, showToast]
+  );
+
+  const handleConvertSelectedSwatchesToMode = useCallback(
+    (mode: 'shape' | 'photo-frame') => {
+      const selected = activeSlide.elements.filter((e) => selectedElementIds.includes(e.id));
+      if (selected.length === 0) return;
+
+      const minX = Math.min(...selected.map((e) => e.x));
+      const minY = Math.min(...selected.map((e) => e.y));
+      const maxX = Math.max(...selected.map((e) => e.x + e.w));
+      const maxY = Math.max(...selected.map((e) => e.y + e.h));
+      const first = selected[0];
+      const firstHex =
+        first.paletteBox?.colors?.[0] || first.customBgHex || activeSlide.dna.palette.surface;
+      const baseZ = Math.min(...selected.map((e) => e.zIndex ?? 9));
+
+      const mergedEl: LayoutElement =
+        mode === 'photo-frame'
+          ? {
+              id: `photo-merged-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              role: 'media-placeholder',
+              boxMode: 'photo-frame',
+              photoFit: 'cover',
+              freeform: true,
+              zIndex: baseZ,
+              tier: first.tier || 'secondary',
+              hierarchyTag: 'Photo Frame',
+              layerName: 'Photo Frame',
+              weightScore: 2,
+              x: Math.round(minX),
+              y: Math.round(minY),
+              w: Math.max(80, Math.round(maxX - minX)),
+              h: Math.max(80, Math.round(maxY - minY)),
+              fillType: 'surfaceAlt',
+              cornerRadiusOverride:
+                first.cornerRadiusOverride !== undefined && first.cornerRadiusOverride < 900
+                  ? first.cornerRadiusOverride
+                  : activeSlide.dna.cornerRadius,
+              content: {
+                mediaLabel: 'Drop Photo Here',
+              },
+            }
+          : {
+              id: `shape-merged-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              role: 'text-card',
+              boxMode: 'shape',
+              freeform: true,
+              zIndex: baseZ,
+              tier: first.tier || 'secondary',
+              hierarchyTag: 'Shape Box',
+              layerName: 'Shape Box',
+              weightScore: 2,
+              x: Math.round(minX),
+              y: Math.round(minY),
+              w: Math.max(80, Math.round(maxX - minX)),
+              h: Math.max(80, Math.round(maxY - minY)),
+              fillType: 'surface',
+              customBgHex: normalizeHex6(firstHex),
+              cornerRadiusOverride:
+                first.cornerRadiusOverride !== undefined && first.cornerRadiusOverride < 900
+                  ? first.cornerRadiusOverride
+                  : activeSlide.dna.cornerRadius,
+              content: {},
+            };
+
+      const oldSet = new Set(selected.map((e) => e.id));
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          let inserted = false;
+          const nextElements: LayoutElement[] = [];
+          for (const item of s.elements) {
+            if (oldSet.has(item.id)) {
+              if (!inserted) {
+                nextElements.push(mergedEl);
+                inserted = true;
+              }
+            } else {
+              nextElements.push(item);
+            }
+          }
+          if (!inserted) nextElements.push(mergedEl);
+          return { ...s, elements: nextElements };
+        })
+      );
+      setSelectedElementIds([mergedEl.id]);
+      showToast(
+        mode === 'photo-frame'
+          ? 'Converted Color Palette area into a Photo Frame'
+          : 'Converted Color Palette area into a Shape box'
+      );
+    },
+    [activeSlide.dna.cornerRadius, activeSlide.dna.palette.surface, activeSlide.elements, activeSlide.id, pushHistory, selectedElementIds, showToast]
+  );
+
+  const handleSaveColorPalette = useCallback(
+    (name: string, colors: string[]) => {
+      const normalized = colors.map((c) => normalizeHex6(c));
+      const newPal: SavedColorPalette = {
+        id: `pal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: name.trim() || `Brand Palette ${savedPalettes.length + 1}`,
+        colors: normalized,
+        createdAt: Date.now(),
+      };
+      setSavedPalettes((prev) => [newPal, ...prev]);
+      showToast(`Saved "${newPal.name}" (${normalized.length} colors)`);
+    },
+    [savedPalettes.length, showToast]
+  );
+
+  const handleDeleteSavedPalette = useCallback(
+    (id: string) => {
+      setSavedPalettes((prev) => prev.filter((p) => p.id !== id));
+      showToast('Deleted saved palette');
+    },
+    [showToast]
+  );
+
+  const handleApplyPaletteColorsToSlide = useCallback(
+    (colors: string[], name?: string) => {
+      if (colors.length === 0) return;
+      pushHistory();
+      const derivedPalette = buildPaletteTokensFromCustomColors(colors, activeSlide.dna.aesthetic);
+      const nextDNA: VisualDNA = {
+        ...activeSlide.dna,
+        colorMode: 'custom',
+        customBrandHex: colors.slice(0, 3).map((c) => normalizeHex6(c)),
+        palette: derivedPalette,
+      };
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id
+            ? { ...s, overrideDNA: true, dna: structuredClone(nextDNA) }
+            : s
+        )
+      );
+      showToast(`Applied "${name || 'Custom Palette'}" to current slide`);
+    },
+    [activeSlide.dna, activeSlide.id, pushHistory, showToast]
+  );
+
+  const handleApplyPaletteColorsToAllSlides = useCallback(
+    (colors: string[], name?: string) => {
+      if (colors.length === 0) return;
+      pushHistory();
+      const derivedPalette = buildPaletteTokensFromCustomColors(colors, deckDNA.aesthetic);
+      const nextDeckDNA: VisualDNA = {
+        ...deckDNA,
+        colorMode: 'custom',
+        customBrandHex: colors.slice(0, 3).map((c) => normalizeHex6(c)),
+        palette: derivedPalette,
+      };
+      setDeckDNA(nextDeckDNA);
+      setSlides((prev) =>
+        prev.map((s) => ({
+          ...s,
+          overrideDNA: false,
+          dna: structuredClone(nextDeckDNA),
+        }))
+      );
+      showToast(`Applied "${name || 'Custom Palette'}" to all ${slides.length} pages`);
+    },
+    [deckDNA, pushHistory, showToast, slides.length]
+  );
+
+  const handleApplySavedColorToSelection = useCallback(
+    (hex: string) => {
+      if (selectedElementIds.length === 0) {
+        showToast('Select an object on the canvas first to apply a color');
+        return;
+      }
+      const norm = normalizeHex6(hex);
+      const idSet = new Set(selectedElementIds);
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          return {
+            ...s,
+            elements: s.elements.map((el) => {
+              if (!idSet.has(el.id)) return el;
+              if (el.boxMode === 'color-palette') {
+                const curCfg = el.paletteBox || createDefaultPaletteBoxConfig(s.dna.palette);
+                return {
+                  ...el,
+                  customBgHex: norm,
+                  hierarchyTag: `Swatch · ${norm}`,
+                  paletteBox: { ...curCfg, colors: [norm] },
+                };
+              }
+              if (el.role === 'free-icon') {
+                return { ...el, textColorOverride: norm };
+              }
+              const isTextOnly =
+                el.fillType === 'none' &&
+                !el.customBgHex &&
+                !el.gradient &&
+                Boolean(el.content.title || el.content.body || el.content.eyebrow || el.content.metricValue);
+              if (isTextOnly) {
+                return { ...el, textColorOverride: norm };
+              }
+              return {
+                ...el,
+                fillType: el.fillType === 'none' ? 'surface' : el.fillType,
+                customBgHex: norm,
+                gradient: undefined,
+              };
+            }),
+          };
+        })
+      );
+      showToast(`Applied ${norm} to selection`);
+    },
+    [activeSlide.id, pushHistory, selectedElementIds, showToast]
+  );
+
+  const handleDetachElementLayers = useCallback(
+    (elementId: string) => {
+      const target = activeSlide.elements.find((e) => e.id === elementId);
+      if (!target || !canDetachBoxAndText(target)) return;
+      pushHistory();
+      const splitLayers = detachElementIntoSeparateLayers(target, target.zIndex ?? 2);
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id
+            ? {
+                ...s,
+                elements: s.elements.flatMap((el) => (el.id === elementId ? splitLayers : [el])),
+              }
+            : s
+        )
+      );
+      setSelectedElementIds(splitLayers.map((l) => l.id));
+      showToast(`Separated into ${splitLayers.length} independent layers (Box & Text)`);
+    },
+    [activeSlide.elements, activeSlide.id, pushHistory, showToast]
+  );
+
+  const handleSeparateAllSlideLayers = useCallback(() => {
+    pushHistory();
+    setSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id
+          ? explodeSlideIntoSeparateLayers({ ...s, layersSeparated: false })
+          : s
+      )
+    );
+    setSelectedElementIds([]);
+    showToast('Separated all card boxes & texts into independent layers');
+  }, [activeSlide.id, pushHistory, showToast]);
+
+  const handleReorderLayer = useCallback(
+    (draggedId: string, targetId: string) => {
+      if (draggedId === targetId) return;
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          // Sort visual top-to-bottom (highest zIndex first)
+          const sortedTopDown = [...s.elements]
+            .map((el, idx) => ({ el, z: el.zIndex ?? idx + 1, idx }))
+            .sort((a, b) => (b.z !== a.z ? b.z - a.z : b.idx - a.idx))
+            .map((item) => item.el);
+          const fromIdx = sortedTopDown.findIndex((el) => el.id === draggedId);
+          const toIdx = sortedTopDown.findIndex((el) => el.id === targetId);
+          if (fromIdx === -1 || toIdx === -1) return s;
+          const nextOrder = [...sortedTopDown];
+          const [moved] = nextOrder.splice(fromIdx, 1);
+          nextOrder.splice(toIdx, 0, moved);
+          const total = nextOrder.length;
+          const zById = new Map<string, number>();
+          nextOrder.forEach((el, i) => zById.set(el.id, total - i));
+          return {
+            ...s,
+            elements: s.elements.map((el) => ({
+              ...el,
+              zIndex: zById.get(el.id) ?? el.zIndex,
+            })),
+          };
+        })
+      );
+    },
+    [activeSlide.id, pushHistory]
   );
 
   const handleReflowSelectedSwatches = useCallback(
@@ -2017,7 +2336,6 @@ export default function App() {
       )
     );
     setSelectedElementIds(swatches.map((sw) => sw.id));
-    setShowInspector(true);
     showToast('Inserted 5 editable Color Swatches — customize each shape freely');
   }, [activeSlide.dimensions, activeSlide.dna.palette, activeSlide.elements, activeSlide.id, pushHistory, showToast]);
 
@@ -2025,6 +2343,63 @@ export default function App() {
     (kind: Exclude<ChartKind, 'custom-svg'>) => {
       const preset = GENERIC_CHART_CATALOG.find((c) => c.kind === kind) || GENERIC_CHART_CATALOG[0];
       pushHistory();
+
+      // If a single box/card is currently selected on the canvas, populate THAT EXACT box responsively!
+      const singleTarget =
+        selectedElementIds.length === 1
+          ? activeSlide.elements.find((e) => e.id === selectedElementIds[0]) || null
+          : null;
+      const canInsertIntoBox =
+        singleTarget &&
+        singleTarget.role !== 'free-icon' &&
+        singleTarget.role !== 'custom-svg' &&
+        singleTarget.boxMode !== 'color-palette' &&
+        singleTarget.boxMode !== 'photo-frame' &&
+        singleTarget.w >= 140 &&
+        singleTarget.h >= 110;
+
+      if (canInsertIntoBox && singleTarget) {
+        const isExistingChart = singleTarget.role === 'chart-bars';
+        const nextBars =
+          isExistingChart && singleTarget.content.bars && singleTarget.content.bars.length > 0
+            ? singleTarget.content.bars
+            : structuredClone(preset.sampleBars);
+        setSlides((prev) =>
+          prev.map((s) =>
+            s.id === activeSlide.id
+              ? {
+                  ...s,
+                  elements: s.elements.map((el) =>
+                    el.id === singleTarget.id
+                      ? {
+                          ...el,
+                          role: 'chart-bars',
+                          boxMode: 'shape',
+                          fillType: el.fillType === 'none' ? 'surface' : el.fillType,
+                          hierarchyTag: `Chart · ${preset.label}`,
+                          layerName: preset.label,
+                          hideHexBadge: true,
+                          editedFields: ['title', 'eyebrow', 'bars'],
+                          content: {
+                            ...el.content,
+                            eyebrow: el.content.eyebrow || 'DATA VISUALIZATION',
+                            title: isExistingChart
+                              ? el.content.title || preset.label
+                              : preset.label,
+                            chartKind: kind,
+                            bars: nextBars,
+                          },
+                        }
+                      : el
+                  ),
+                }
+              : s
+          )
+        );
+        showToast(`Fitted ${preset.label} responsively into selected box (${Math.round(singleTarget.w)}×${Math.round(singleTarget.h)})`);
+        return;
+      }
+
       const dims = getSlideDimensions(activeSlide.dimensions);
       const w = Math.round(dims.width * 0.44);
       const h = Math.round(dims.height * 0.5);
@@ -2036,6 +2411,7 @@ export default function App() {
         zIndex: maxZ + 1,
         tier: 'secondary',
         hierarchyTag: `Chart · ${preset.label}`,
+        layerName: preset.label,
         weightScore: 3,
         x: Math.round((dims.width - w) / 2),
         y: Math.round((dims.height - h) / 2),
@@ -2059,7 +2435,7 @@ export default function App() {
       setSelectedElementId(chartEl.id);
       showToast(`Inserted ${preset.label}`);
     },
-    [activeSlide.dimensions, activeSlide.elements, activeSlide.id, pushHistory, setSelectedElementId, showToast]
+    [activeSlide.dimensions, activeSlide.elements, activeSlide.id, pushHistory, selectedElementIds, setSelectedElementId, showToast]
   );
 
   const handleApplyPairingToSelected = useCallback(
@@ -2350,13 +2726,13 @@ export default function App() {
       const targetDNA = adoptDNA
         ? structuredClone(patternSlide.dna)
         : structuredClone(activeSlide.dna);
-      const nextSlide: GeneratedSlide = {
+      const nextSlide: GeneratedSlide = explodeSlideIntoSeparateLayers({
         ...structuredClone(patternSlide),
         id: activeSlide.id,
         overrideDNA: activeSlide.overrideDNA,
         dna: targetDNA,
         createdAt: Date.now(),
-      };
+      });
       if (adoptDNA) {
         loadAnyGoogleFont(targetDNA.headingFont);
         loadAnyGoogleFont(targetDNA.bodyFont);
@@ -2384,26 +2760,28 @@ export default function App() {
   const handleRemixPattern = useCallback(
     (spec: PatternSpec, dna: VisualDNA) => {
       pushHistory();
-      const remixed = generateUniqueSlide(
-        {
-          canvasMode: spec.canvasMode,
-          archetype: spec.archetype,
-          structure: spec.structure,
-          proportionSystem: spec.proportionSystem,
-          bentoCount: spec.bentoCount ?? 5,
-          bentoHeader: spec.bentoHeader ?? 'top',
-          focalPreference: spec.archetype === 'infographic' ? 'data' : 'typography',
-          contextSpec: {
-            ...createDefaultContextSpec(),
-            // Keep category/context strict, but set topology to auto for a fresh unique remix
-            itemCount: spec.contextPatch.itemCount ?? 4,
-            comparisonMode: spec.contextPatch.comparisonMode ?? 'before-after',
+      const remixed = explodeSlideIntoSeparateLayers(
+        generateUniqueSlide(
+          {
+            canvasMode: spec.canvasMode,
+            archetype: spec.archetype,
+            structure: spec.structure,
+            proportionSystem: spec.proportionSystem,
+            bentoCount: spec.bentoCount ?? 5,
+            bentoHeader: spec.bentoHeader ?? 'top',
+            focalPreference: spec.archetype === 'infographic' ? 'data' : 'typography',
+            contextSpec: {
+              ...createDefaultContextSpec(),
+              // Keep category/context strict, but set topology to auto for a fresh unique remix
+              itemCount: spec.contextPatch.itemCount ?? 4,
+              comparisonMode: spec.contextPatch.comparisonMode ?? 'before-after',
+            },
+            dna: structuredClone(dna),
           },
-          dna: structuredClone(dna),
-        },
-        recentSignatures,
-        activeSlide.id,
-        activeSlide.overrideDNA
+          recentSignatures,
+          activeSlide.id,
+          activeSlide.overrideDNA
+        )
       );
       setSlides((prev) => prev.map((s) => (s.id === activeSlide.id ? remixed : s)));
       setRecentSignatures((prev) => [...prev.slice(-20), remixed.signature]);
@@ -2417,11 +2795,11 @@ export default function App() {
   const handleAddPatternToDeck = useCallback(
     (patternSlide: GeneratedSlide) => {
       pushHistory();
-      const added: GeneratedSlide = {
+      const added: GeneratedSlide = explodeSlideIntoSeparateLayers({
         ...structuredClone(patternSlide),
         id: `slide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         createdAt: Date.now(),
-      };
+      });
       setSlides((prev) => [...prev, added]);
       setActiveSlideId(added.id);
       showToast(`Added "${added.name}" to Deck`);
@@ -2433,13 +2811,14 @@ export default function App() {
   const handleApplyCompiledDeck = useCallback(
     (compiledSlides: GeneratedSlide[], compiledDNA: VisualDNA) => {
       pushHistory();
+      const separated = compiledSlides.map((s) => explodeSlideIntoSeparateLayers(s));
       setDeckDNA(compiledDNA);
-      setSlides(compiledSlides);
-      setActiveSlideId(compiledSlides[0].id);
+      setSlides(separated);
+      setActiveSlideId(separated[0].id);
       setSelectedElementId(null);
       setViewMode('canvas');
       setWorkspaceTab('studio');
-      showToast(`Loaded ${compiledSlides.length} AI slides into Studio`);
+      showToast(`Loaded ${separated.length} AI slides into Studio`);
     },
     [pushHistory, showToast]
   );
@@ -2502,13 +2881,13 @@ export default function App() {
       const targetDNA = adoptStyle
         ? structuredClone(card.slide.dna)
         : structuredClone(activeSlide.dna);
-      const appliedSlide: GeneratedSlide = {
+      const appliedSlide: GeneratedSlide = explodeSlideIntoSeparateLayers({
         ...structuredClone(card.slide),
         id: activeSlide.id,
         overrideDNA: activeSlide.overrideDNA,
         dna: targetDNA,
         createdAt: Date.now(),
-      };
+      });
       if (adoptStyle) {
         loadAnyGoogleFont(targetDNA.headingFont);
         loadAnyGoogleFont(targetDNA.bodyFont);
@@ -3205,6 +3584,12 @@ export default function App() {
             onOpenExploreWall={() => setViewMode((v) => (v === 'explore' ? 'canvas' : 'explore'))}
             onSavePatternSpec={handleExportPatternSpec}
             onOpenDocs={() => setWorkspaceTab('docs')}
+            savedPalettes={savedPalettes}
+            onSaveColorPalette={handleSaveColorPalette}
+            onDeleteSavedPalette={handleDeleteSavedPalette}
+            onApplyPaletteColorsToSlide={handleApplyPaletteColorsToSlide}
+            onApplyPaletteColorsToAllSlides={handleApplyPaletteColorsToAllSlides}
+            onApplySavedColorToSelection={handleApplySavedColorToSelection}
           />
 
           {/* Hidden File Inputs for Left Sidebar Insert Drawer */}
@@ -3250,12 +3635,45 @@ export default function App() {
           <main className="flex-1 flex flex-col min-w-0 min-h-0">
             {/* SLIM FIGMA-STYLE SINGLE-ROW TOP BAR (Details live in Right Properties Inspector) */}
             <div className="shrink-0 bg-bg border-b border-border px-4 h-[42px] flex items-center justify-between gap-3">
-              {viewMode === 'canvas' && selectedElementIds.length > 1 ? (
+              {viewMode === 'canvas' && selectedElementIds.length > 1 ? (() => {
+                const multiSelection = activeSlide.elements.filter((item) =>
+                  selectedElementIds.includes(item.id)
+                );
+                const multiAllSwatches =
+                  multiSelection.length > 1 &&
+                  multiSelection.every((item) => item.boxMode === 'color-palette');
+                return (
                 <div className="w-full flex items-center justify-between gap-2 text-[12px]">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="px-2 py-0.5 rounded bg-select-soft text-select-text font-semibold text-[11px] whitespace-nowrap">
                       {selectedElementIds.length} Selected
                     </span>
+                    {multiAllSwatches && (
+                      <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleConvertSelectedSwatchesToMode('shape')}
+                          title="Convert Color Palette area into a Shape box"
+                          className="h-6 px-2 rounded flex items-center gap-1 text-[11px] font-medium text-fg-muted hover:text-fg hover:bg-surface transition-colors"
+                        >
+                          <Square className="w-3 h-3" />
+                          <span>Shape</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleConvertSelectedSwatchesToMode('photo-frame')}
+                          title="Convert Color Palette area into a Photo Frame"
+                          className="h-6 px-2 rounded flex items-center gap-1 text-[11px] font-medium text-fg-muted hover:text-fg hover:bg-surface transition-colors"
+                        >
+                          <ImageIcon className="w-3 h-3" />
+                          <span>Photo</span>
+                        </button>
+                        <span className="h-6 px-2 rounded flex items-center gap-1 text-[11px] font-medium bg-inverse text-inverse-fg">
+                          <Palette className="w-3 h-3" />
+                          <span>Palette</span>
+                        </span>
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={handleGroupSelected}
@@ -3295,10 +3713,16 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setShowInspector((prev) => !prev)}
-                      title={showInspector ? 'Hide Properties Inspector' : 'Show Properties Inspector'}
+                      onClick={() =>
+                        setActiveRightTab((prev) => (prev === 'properties' ? null : 'properties'))
+                      }
+                      title={
+                        activeRightTab === 'properties'
+                          ? 'Hide Properties Panel'
+                          : 'Show Properties Panel'
+                      }
                       className={`h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
-                        showInspector
+                        activeRightTab === 'properties'
                           ? 'bg-inverse text-inverse-fg border-inverse'
                           : 'bg-subtle border-border text-fg-muted hover:text-fg'
                       }`}
@@ -3316,7 +3740,8 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-              ) : viewMode === 'canvas' && selectedElement ? (
+                );
+              })() : viewMode === 'canvas' && selectedElement ? (
                 <div className="w-full flex items-center justify-between gap-2 text-[12px]">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="font-semibold text-fg truncate max-w-[160px]">
@@ -3425,10 +3850,16 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setShowInspector((prev) => !prev)}
-                      title={showInspector ? 'Hide Properties Inspector' : 'Show Properties Inspector'}
+                      onClick={() =>
+                        setActiveRightTab((prev) => (prev === 'properties' ? null : 'properties'))
+                      }
+                      title={
+                        activeRightTab === 'properties'
+                          ? 'Hide Properties Panel'
+                          : 'Show Properties Panel'
+                      }
                       className={`h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
-                        showInspector
+                        activeRightTab === 'properties'
                           ? 'bg-inverse text-inverse-fg border-inverse'
                           : 'bg-subtle border-border text-fg-muted hover:text-fg'
                       }`}
@@ -3752,48 +4183,114 @@ export default function App() {
             />
           </main>
 
-          {/* FIGMA-STYLE RIGHT PROPERTIES INSPECTOR PANEL */}
-          {viewMode === 'canvas' && showInspector && selectedElementIds.length > 0 && (
-            <PropertyInspector
-              slide={activeSlide}
-              selectedElements={activeSlide.elements.filter((item) =>
-                selectedElementIds.includes(item.id)
+          {/* MANUAL RIGHT SIDEBAR DRAWER + RAIL (Mirrors Left Sidebar — Closed by Default, Manual Toggle!) */}
+          {viewMode === 'canvas' && (
+            <div className="flex shrink-0 h-full z-20">
+              {activeRightTab === 'layers' && (
+                <LayersPanel
+                  slide={activeSlide}
+                  selectedElementIds={selectedElementIds}
+                  onClose={() => setActiveRightTab(null)}
+                  onSelectElements={setSelectedElementIds}
+                  onPatchElement={handlePatchElement}
+                  onDeleteElement={handleDeleteElement}
+                  onReorderLayer={handleReorderLayer}
+                  onArrangeElement={(id, op) => handleArrangeElements(op, [id])}
+                  onDetachElementLayers={handleDetachElementLayers}
+                  onSeparateAllSlideLayers={handleSeparateAllSlideLayers}
+                />
               )}
-              elementFontChoices={elementFontChoices}
-              croppingElementId={croppingElementId}
-              isRemovingBg={isRemovingBg}
-              isTrimmingAsset={isTrimmingAsset}
-              onClose={() => setShowInspector(false)}
-              onClearSelection={() => setSelectedElementIds([])}
-              onNumericGeometryChange={handleNumericGeometryChange}
-              onPatchElement={handlePatchElement}
-              onPatchMultipleElements={handlePatchMultipleElements}
-              onUpdateElementContent={handleUpdateElementContent}
-              onUpdateElementFill={handleUpdateElementFill}
-              onUpdateElementCustomColor={handleUpdateElementCustomColor}
-              onConvertBoxToPalette={handleConvertBoxToPalette}
-              onReflowSelectedSwatches={handleReflowSelectedSwatches}
-              onDetachElementText={handleDetachElementText}
-              onSplitElement={handleSplitElement}
-              onArrangeElements={handleArrangeElements}
-              onAlignElements={handleAlignElements}
-              onGroupSelected={handleGroupSelected}
-              onUngroupSelected={handleUngroupSelected}
-              onDuplicateSelected={handleDuplicateSelected}
-              onDeleteSelected={handleDeleteSelected}
-              onRunRemoveBg={handleRunRemoveBg}
-              onRestoreBg={handleRestoreBg}
-              onUpdateTableStructure={handleUpdateTableStructure}
-              onUpdateSvgVectorColor={handleUpdateSvgVectorColor}
-              onResetSvgVectorColors={handleResetSvgVectorColors}
-              onUploadSvgFile={handleUploadSvgFile}
-              onSetCroppingElementId={setCroppingElementId}
-              onAutoTrimElement={handleAutoTrimElement}
-              onResetElementCrop={handleResetElementCrop}
-              onOpenChartsPanel={() => setActiveRailTab('charts')}
-              onPushHistory={pushHistory}
-              onShowToast={showToast}
-            />
+
+              {(activeRightTab === 'properties' || activeRightTab === 'effects') && (
+                <PropertyInspector
+                  slide={activeSlide}
+                  selectedElements={activeSlide.elements.filter((item) =>
+                    selectedElementIds.includes(item.id)
+                  )}
+                  elementFontChoices={elementFontChoices}
+                  croppingElementId={croppingElementId}
+                  isRemovingBg={isRemovingBg}
+                  isTrimmingAsset={isTrimmingAsset}
+                  viewMode={activeRightTab}
+                  savedPalettes={savedPalettes}
+                  onClose={() => setActiveRightTab(null)}
+                  onClearSelection={() => setSelectedElementIds([])}
+                  onNumericGeometryChange={handleNumericGeometryChange}
+                  onPatchElement={handlePatchElement}
+                  onPatchMultipleElements={handlePatchMultipleElements}
+                  onUpdateElementContent={handleUpdateElementContent}
+                  onUpdateElementFill={handleUpdateElementFill}
+                  onUpdateElementCustomColor={handleUpdateElementCustomColor}
+                  onConvertBoxToPalette={handleConvertBoxToPalette}
+                  onConvertSelectedSwatchesToMode={handleConvertSelectedSwatchesToMode}
+                  onReflowSelectedSwatches={handleReflowSelectedSwatches}
+                  onSaveColorPalette={handleSaveColorPalette}
+                  onApplyPaletteColorsToSlide={handleApplyPaletteColorsToSlide}
+                  onApplyPaletteColorsToAllSlides={handleApplyPaletteColorsToAllSlides}
+                  onDetachElementText={handleDetachElementText}
+                  onDetachElementLayers={handleDetachElementLayers}
+                  onSplitElement={handleSplitElement}
+                  onArrangeElements={handleArrangeElements}
+                  onAlignElements={handleAlignElements}
+                  onGroupSelected={handleGroupSelected}
+                  onUngroupSelected={handleUngroupSelected}
+                  onDuplicateSelected={handleDuplicateSelected}
+                  onDeleteSelected={handleDeleteSelected}
+                  onRunRemoveBg={handleRunRemoveBg}
+                  onRestoreBg={handleRestoreBg}
+                  onUpdateTableStructure={handleUpdateTableStructure}
+                  onUpdateSvgVectorColor={handleUpdateSvgVectorColor}
+                  onResetSvgVectorColors={handleResetSvgVectorColors}
+                  onUploadSvgFile={handleUploadSvgFile}
+                  onSetCroppingElementId={setCroppingElementId}
+                  onAutoTrimElement={handleAutoTrimElement}
+                  onResetElementCrop={handleResetElementCrop}
+                  onOpenChartsPanel={() => setActiveRailTab('charts')}
+                  onPushHistory={pushHistory}
+                  onShowToast={showToast}
+                />
+              )}
+
+              {/* Slim Vertical Right Icon Rail (Manual Toggle Only — Never Auto-Opens!) */}
+              <div className="w-11 shrink-0 bg-raised border-l border-border flex flex-col items-center py-2.5 gap-1.5 select-none">
+                {(
+                  [
+                    {
+                      id: 'properties',
+                      label: 'Properties',
+                      Icon: SlidersHorizontal,
+                    },
+                    {
+                      id: 'layers',
+                      label: `Layers (${activeSlide.elements.length})`,
+                      Icon: Layers,
+                    },
+                    {
+                      id: 'effects',
+                      label: 'Effects & Stroke',
+                      Icon: Sparkles,
+                    },
+                  ] as const
+                ).map(({ id, label, Icon }) => {
+                  const active = activeRightTab === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      title={active ? `Hide ${label}` : `Open ${label}`}
+                      onClick={() => setActiveRightTab((prev) => (prev === id ? null : id))}
+                      className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                        active
+                          ? 'bg-inverse text-inverse-fg shadow-xs'
+                          : 'text-fg-muted hover:text-fg hover:bg-subtle'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -3984,6 +4481,19 @@ export default function App() {
                     <Columns2 className="w-3.5 h-3.5 text-fg-muted" />
                     <span>Split Box Left / Right</span>
                   </button>
+                  {canDetachBoxAndText(selectedElement) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleDetachElementLayers(selectedElement.id);
+                        setContextMenu(null);
+                      }}
+                      className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+                    >
+                      <Scissors className="w-3.5 h-3.5 text-select-text" />
+                      <span>Separate Box &amp; Text Layers</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {

@@ -36,6 +36,7 @@ import {
   getPaletteSwatchMeta,
 } from '../engine/colorPaletteBoxEngine';
 import { buildCssGradient } from '../engine/gradientEngine';
+import { buildElementEffectsCss } from '../engine/effectsEngine';
 
 interface SlideCanvasProps {
   slide: GeneratedSlide;
@@ -81,7 +82,8 @@ const RESIZE_HANDLES: {
 function resolveElementColors(
   fillType: ElementFillType,
   palette: PaletteTokens,
-  customBgHex?: string
+  customBgHex?: string,
+  inkTone?: LayoutElement['inkTone']
 ) {
   if (customBgHex && customBgHex.trim()) {
     const c = getContrastColorsForHex(customBgHex);
@@ -142,6 +144,26 @@ function resolveElementColors(
       };
     case 'none':
     default:
+      if (inkTone === 'accent') {
+        return {
+          bg: 'transparent',
+          text: palette.textOnAccent,
+          muted: palette.textOnAccent,
+          mutedOpacity: 0.78,
+          accent: palette.textOnAccent,
+          isFilled: false,
+        };
+      }
+      if (inkTone === 'accentSoft') {
+        return {
+          bg: 'transparent',
+          text: palette.textOnAccentSoft,
+          muted: palette.textOnAccentSoft,
+          mutedOpacity: 0.74,
+          accent: palette.accent,
+          isFilled: false,
+        };
+      }
       return {
         bg: 'transparent',
         text: palette.textOnBg,
@@ -291,18 +313,46 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   };
 
   const applyPhotoFileToElement = (elId: string, file: File) => {
-    if (!onUpdateElementContent) return;
+    if (!onUpdateElementContent && !onElementsChange) return;
     if (!file.type.startsWith('image/') && !/\.(png|jpe?g|webp|gif|svg)$/i.test(file.name)) return;
+    const isLikelyTransparent =
+      /png|webp|svg|gif/i.test(file.type) || /\.(png|webp|svg|gif)$/i.test(file.name);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
+        const dataUrl = reader.result;
         onStartHistoryBatch?.();
-        onUpdateElementContent(elId, {
-          customImageDataUrl: reader.result,
-          originalImageDataUrl: reader.result,
-          bgRemoved: false,
-          mediaLabel: file.name,
-        });
+        if (onElementsChange) {
+          const nextElements = latestRef.current.elements.map((item) => {
+            if (item.id !== elId) return item;
+            return {
+              ...item,
+              ...(isLikelyTransparent
+                ? {
+                    fillType: 'none' as ElementFillType,
+                    customBgHex: undefined,
+                    gradient: undefined,
+                    photoFit: 'contain' as const,
+                  }
+                : {}),
+              content: {
+                ...item.content,
+                customImageDataUrl: dataUrl,
+                originalImageDataUrl: dataUrl,
+                bgRemoved: false,
+                mediaLabel: file.name,
+              },
+            };
+          });
+          onElementsChange(nextElements);
+        } else if (onUpdateElementContent) {
+          onUpdateElementContent(elId, {
+            customImageDataUrl: dataUrl,
+            originalImageDataUrl: dataUrl,
+            bgRemoved: false,
+            mediaLabel: file.name,
+          });
+        }
         onSelectElement?.(elId);
       }
     };
@@ -659,6 +709,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
 
       e.stopPropagation();
+      if (el.locked) {
+        selectIds([el.id]);
+        return;
+      }
       const baseElements = latestRef.current.elements.map((item) => ({ ...item }));
       const groupIds = resolveGroupSelectionIds(el.id, baseElements);
 
@@ -805,6 +859,41 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     };
   };
 
+  const editableCustomProps = (
+    elId: string,
+    currentVal: string | undefined,
+    onCommit: (nextVal: string) => void
+  ): React.HTMLAttributes<HTMLElement> => {
+    if (!interactive || !onUpdateElementContent) return {};
+    return {
+      contentEditable: true,
+      suppressContentEditableWarning: true,
+      onPointerDown: (e) => {
+        if (isSpaceHeld || e.altKey || e.button === 1) return;
+        e.stopPropagation();
+        selectIds([elId]);
+      },
+      onClick: (e) => {
+        e.stopPropagation();
+        onSelectElement?.(elId);
+      },
+      onKeyDown: (e) => {
+        if (e.key === 'Escape') {
+          e.currentTarget.blur();
+        }
+        e.stopPropagation();
+      },
+      onBlur: (e) => {
+        const nextText = (e.currentTarget.textContent || '').trim();
+        if (nextText !== (currentVal || '').trim()) {
+          onCommit(nextText);
+        }
+      },
+      className:
+        'outline-none focus:ring-2 focus:ring-[#2563EB]/60 focus:bg-[#2563EB]/5 rounded-sm cursor-text select-text',
+    };
+  };
+
   const specimenActive = slide.specimenMode !== false;
 
   const renderElementInner = (rawEl: LayoutElement) => {
@@ -815,7 +904,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     const colors = resolveElementColors(
       el.fillType,
       palette,
-      el.gradient?.stops?.[0]?.color || el.customBgHex
+      el.gradient?.stops?.[0]?.color || el.customBgHex,
+      el.inkTone
     );
     const fScale = el.fontScale ?? 1;
     const computeAdaptiveFontSize = (
@@ -1194,6 +1284,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           );
         };
 
+        const swatchEffectsCss = buildElementEffectsCss(el.effects);
+
         // 'below': Clean floating shape (circle / rounded tile / pill) on top + codes underneath with NO container box!
         if (isBelow) {
           const isCircleShape = shapeRadius >= 900;
@@ -1209,10 +1301,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   backgroundColor: swatchBgColor,
                   backgroundImage: swatchBgImage,
                   borderRadius: `${shapeRadius}px`,
+                  boxShadow: swatchEffectsCss.boxShadow,
+                  backdropFilter: swatchEffectsCss.backdropFilter,
                   border:
-                    m.hex === '#FFFFFF' || m.hex === '#F8FAFC' || m.hex === '#FAFAFA'
+                    swatchEffectsCss.border ||
+                    (m.hex === '#FFFFFF' || m.hex === '#F8FAFC' || m.hex === '#FAFAFA'
                       ? `1.5px solid ${palette.border}`
-                      : 'none',
+                      : 'none'),
                 }}
               />
               <div className="w-full min-w-0 px-1 overflow-hidden">
@@ -1232,6 +1327,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 backgroundImage: swatchBgImage,
                 borderRadius: `${shapeRadius}px`,
                 padding: `${Math.min(14, padPx)}px ${Math.max(14, padPx + 4)}px`,
+                boxShadow: swatchEffectsCss.boxShadow,
+                backdropFilter: swatchEffectsCss.backdropFilter,
+                border: swatchEffectsCss.border,
               }}
             >
               <div className="flex flex-col min-w-0 shrink">
@@ -1330,10 +1428,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               backgroundImage: swatchBgImage,
               borderRadius: `${shapeRadius}px`,
               padding: `${padPx}px`,
+              boxShadow: swatchEffectsCss.boxShadow,
+              backdropFilter: swatchEffectsCss.backdropFilter,
               border:
-                !hasGradient && (m.hex === '#FFFFFF' || m.hex === '#FAFAFA')
+                swatchEffectsCss.border ||
+                (!hasGradient && (m.hex === '#FFFFFF' || m.hex === '#FAFAFA')
                   ? `1.5px solid ${palette.border}`
-                  : 'none',
+                  : 'none'),
             }}
           >
             {renderAutoCodes(textAlignMode, false)}
@@ -2000,24 +2101,30 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       );
     }
 
-    // 4. INTERACTIVE DATA VIZ & CUSTOM SVG CHARTS
+    // 4. INTERACTIVE DATA VIZ & CUSTOM SVG CHARTS (Fully responsive to ANY box dimensions)
     if (el.role === 'chart-bars') {
       const bars = el.content.bars || [];
       const chartKind = el.content.chartKind || 'bar';
+      const compactBox = el.w < 380 || el.h < 260;
+      const chartPadX = compactBox ? Math.max(14, Math.round(el.w * 0.05)) : padX;
+      const chartPadY = compactBox ? Math.max(12, Math.round(el.h * 0.055)) : padY;
       const titleSize = computeAdaptiveFontSize({
-        boxW: el.w,
-        boxH: Math.min(110, el.h * 0.24),
+        boxW: Math.max(120, el.w - chartPadX * 2),
+        boxH: Math.min(86, el.h * 0.2),
         text: el.content.title || 'Performance Chart',
-        preferredPx: typeScale.h2,
-        minPx: 24,
-        maxPx: 42,
+        preferredPx: compactBox ? 20 : typeScale.h2,
+        minPx: 14,
+        maxPx: 38,
         maxLines: 2,
       });
 
-      const plotW = Math.max(240, el.w - padX * 2);
-      const plotH = Math.max(160, el.h - padY * 2 - (el.content.title ? 82 : 28));
+      const headerReserve =
+        (el.content.eyebrow ? 22 : 0) +
+        (el.content.title ? Math.round(titleSize * 1.45) + 10 : 0);
+      const plotW = Math.max(140, Math.round(el.w - chartPadX * 2));
+      const plotH = Math.max(96, Math.round(el.h - chartPadY * 2 - headerReserve - 10));
 
-      // Custom Uploaded SVG Chart or Advanced Native SVG Chart kinds
+      // Custom Uploaded SVG Chart
       if (chartKind === 'custom-svg' && el.content.customSvgChart?.rawSvg) {
         const boundSvg = bindDataToCustomSvg(
           el.content.customSvgChart,
@@ -2028,20 +2135,26 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         const svgDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(boundSvg)}`;
         return (
           <div
-            className="w-full h-full flex flex-col justify-between gap-3"
-            style={{ padding: `${padY}px ${padX}px` }}
+            className="w-full h-full flex flex-col justify-between gap-2"
+            style={{ padding: `${chartPadY}px ${chartPadX}px` }}
           >
-            <div className="flex flex-col gap-1">
-              {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
-              {el.content.title && (
-                <div
-                  style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
-                  {...editableProps(el.id, 'title', el.content.title)}
-                >
-                  {el.content.title}
-                </div>
-              )}
-            </div>
+            {(el.content.eyebrow || el.content.title) && (
+              <div className="flex flex-col gap-0.5 shrink-0">
+                {el.content.eyebrow && (
+                  <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+                    {el.content.eyebrow}
+                  </div>
+                )}
+                {el.content.title && (
+                  <div
+                    style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
+                    {...editableProps(el.id, 'title', el.content.title)}
+                  >
+                    {el.content.title}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden">
               <img
                 src={svgDataUri}
@@ -2054,121 +2167,50 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         );
       }
 
-      if (
-        chartKind === 'horizontal-bar' ||
-        chartKind === 'line' ||
-        chartKind === 'area' ||
-        chartKind === 'donut' ||
-        chartKind === 'funnel'
-      ) {
-        const chartSvg = buildNativeChartSvg({
-          kind: chartKind,
-          bars,
-          width: plotW,
-          height: plotH,
-          accent: palette.accent,
-          accentSoft: palette.accentSoft,
-          border: palette.border,
-          textColor: colors.text,
-          mutedColor: colors.muted,
-          fontFamily: activeBodyFont,
-          isAccentFill: el.fillType === 'accent',
-        });
-        const svgDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(chartSvg)}`;
-        return (
-          <div
-            className="w-full h-full flex flex-col justify-between gap-3"
-            style={{ padding: `${padY}px ${padX}px` }}
-          >
-            <div className="flex flex-col gap-1">
-              {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
-              <div
-                style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
-                {...editableProps(el.id, 'title', el.content.title)}
-              >
-                {el.content.title}
-              </div>
-            </div>
-            <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden">
-              <img
-                src={svgDataUri}
-                alt={el.content.title || 'Data Visualization'}
-                className="w-full h-full object-contain pointer-events-none select-none"
-                draggable={false}
-              />
-            </div>
-          </div>
-        );
-      }
-
+      // ALL 13 Native Interactive Chart Kinds — live-responsive to box width & height
+      const chartSvg = buildNativeChartSvg({
+        kind: chartKind === 'custom-svg' ? 'bar' : chartKind,
+        bars,
+        width: plotW,
+        height: plotH,
+        accent: palette.accent,
+        accentSoft: palette.accentSoft,
+        border: palette.border,
+        textColor: colors.text,
+        mutedColor: colors.muted,
+        fontFamily: activeBodyFont,
+        isAccentFill: el.fillType === 'accent',
+      });
+      const svgDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(chartSvg)}`;
       return (
         <div
-          className="w-full h-full flex flex-col justify-between gap-4"
-          style={{ padding: `${padY}px ${padX}px` }}
+          className="w-full h-full flex flex-col justify-between gap-2"
+          style={{ padding: `${chartPadY}px ${chartPadX}px` }}
         >
-          <div className="flex flex-col gap-1.5">
-            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
-            <div
-              style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
-              {...editableProps(el.id, 'title', el.content.title)}
-            >
-              {el.content.title}
-            </div>
-          </div>
-
-          <div className="flex-1 flex flex-col justify-center gap-4 min-h-0">
-            {bars.map((bar, i) => (
-              <div key={bar.label + i} className="flex flex-col gap-1.5">
-                <div className="flex items-baseline justify-between gap-4">
-                  <span
-                    style={{
-                      ...bodyStyle,
-                      color: colors.text,
-                      opacity: 1,
-                      fontSize: '19px',
-                      fontWeight: 500,
-                    }}
-                  >
-                    {bar.label}
-                  </span>
-                  <span
-                    className="tabular-nums"
-                    style={{
-                      fontFamily: `'${activeHeadingFont}', sans-serif`,
-                      color: i === 0 ? colors.accent : colors.text,
-                      fontSize: '20px',
-                      fontWeight: 700,
-                    }}
-                  >
-                    {bar.displayValue}
-                  </span>
+          {(el.content.eyebrow || el.content.title) && (
+            <div className="flex flex-col gap-0.5 shrink-0">
+              {el.content.eyebrow && (
+                <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+                  {el.content.eyebrow}
                 </div>
+              )}
+              {el.content.title && (
                 <div
-                  className="w-full overflow-hidden"
-                  style={{
-                    height: '16px',
-                    backgroundColor: palette.isDark
-                      ? 'rgba(255,255,255,0.09)'
-                      : 'rgba(17,19,21,0.08)',
-                    borderRadius: `${Math.min(8, dna.cornerRadius)}px`,
-                  }}
+                  style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
+                  {...editableProps(el.id, 'title', el.content.title)}
                 >
-                  <div
-                    style={{
-                      width: `${Math.max(8, Math.min(100, bar.value))}%`,
-                      height: '100%',
-                      backgroundColor:
-                        i === 0
-                          ? colors.accent
-                          : palette.isDark
-                          ? 'rgba(255,255,255,0.34)'
-                          : 'rgba(17,19,21,0.32)',
-                      borderRadius: `${Math.min(8, dna.cornerRadius)}px`,
-                    }}
-                  />
+                  {el.content.title}
                 </div>
-              </div>
-            ))}
+              )}
+            </div>
+          )}
+          <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+            <img
+              src={svgDataUri}
+              alt={el.content.title || 'Data Visualization'}
+              className="w-full h-full object-contain pointer-events-none select-none"
+              draggable={false}
+            />
           </div>
         </div>
       );
@@ -2191,11 +2233,21 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           className="w-full h-full flex flex-col justify-between"
           style={{ padding: `${padY}px ${padX}px` }}
         >
-          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
           <div className="flex flex-col gap-3">
             <div
               className="tabular-nums"
               style={{ ...headingStyle, fontSize: `${bigValSize}px`, fontWeight: 700 }}
+              {...editableCustomProps(el.id, `${pct}%`, (val) => {
+                const parsed = parseFloat(val.replace(/[^0-9.]/g, ''));
+                if (!Number.isNaN(parsed)) {
+                  onUpdateElementContent?.(el.id, { progressValue: clamp(Math.round(parsed), 0, 100) });
+                }
+              })}
             >
               {pct}%
             </div>
@@ -2221,7 +2273,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 }}
               />
             </div>
-            <div style={{ ...bodyStyle, fontSize: '19px', fontWeight: 500 }}>
+            <div
+              style={{ ...bodyStyle, fontSize: '19px', fontWeight: 500 }}
+              {...editableProps(el.id, 'progressLabel', el.content.progressLabel)}
+            >
               {el.content.progressLabel}
             </div>
           </div>
@@ -2237,7 +2292,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           className="w-full h-full flex flex-col justify-between gap-4"
           style={{ padding: `${padY}px ${padX}px` }}
         >
-          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
           <div className="flex-1 flex items-end gap-5 min-h-0 pt-2">
             {steps.map((st, idx) => {
               const isHighlight = Boolean(st.highlighted || idx === steps.length - 1);
@@ -2252,9 +2311,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 ? palette.textOnSurface
                 : palette.textOnAccentSoft;
               const numPx = Math.round(Math.min(64, Math.max(32, el.w / Math.max(3, steps.length) * 0.24)));
+              const patchStep = (patch: Partial<typeof st>) => {
+                const next = steps.map((s, i) => (i === idx ? { ...s, ...patch } : s));
+                onUpdateElementContent?.(el.id, { staircaseSteps: next });
+              };
               return (
                 <div
-                  key={st.label + idx}
+                  key={idx}
                   className="flex-1 flex flex-col justify-end h-full min-w-0"
                 >
                   <div
@@ -2276,6 +2339,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                         lineHeight: 1.0,
                         letterSpacing: '-0.03em',
                       }}
+                      {...editableCustomProps(el.id, st.value, (val) => patchStep({ value: val }))}
                     >
                       {st.value}
                     </div>
@@ -2287,6 +2351,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                           fontWeight: 600,
                           lineHeight: 1.2,
                         }}
+                        {...editableCustomProps(el.id, st.label, (val) => patchStep({ label: val }))}
                       >
                         {st.label}
                       </div>
@@ -2297,6 +2362,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                             fontSize: '15px',
                             opacity: 0.76,
                           }}
+                          {...editableCustomProps(el.id, st.sublabel, (val) => patchStep({ sublabel: val }))}
                         >
                           {st.sublabel}
                         </div>
@@ -2334,7 +2400,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           className="w-full h-full flex flex-col justify-between gap-3"
           style={{ padding: `${padY}px ${padX}px` }}
         >
-          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
           <div className="w-full flex items-center justify-center">
             <svg width="100%" height={svgH} viewBox={`0 0 ${svgW} ${svgH}`} preserveAspectRatio="none">
               {/* Soft gradient fill under curve */}
@@ -2377,27 +2447,44 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             className="grid gap-4"
             style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
           >
-            {milestones.map((ms, idx) => (
-              <div
-                key={ms.index + idx}
-                className="flex flex-col gap-1 pt-2"
-                style={{ borderTop: `1px solid ${palette.border}` }}
-              >
-                <span
-                  className="tabular-nums"
-                  style={{
-                    fontFamily: `'IBM Plex Mono', monospace`,
-                    fontSize: '15px',
-                    fontWeight: 700,
-                    color: idx === count - 1 ? colors.accent : colors.muted,
-                  }}
+            {milestones.map((ms, idx) => {
+              const patchMs = (patch: Partial<typeof ms>) => {
+                const next = milestones.map((m, i) => (i === idx ? { ...m, ...patch } : m));
+                onUpdateElementContent?.(el.id, { arcMilestones: next });
+              };
+              return (
+                <div
+                  key={idx}
+                  className="flex flex-col gap-1 pt-2"
+                  style={{ borderTop: `1px solid ${palette.border}` }}
                 >
-                  {ms.index}
-                </span>
-                <div style={{ ...headingStyle, fontSize: '20px', fontWeight: 700 }}>{ms.label}</div>
-                <div style={{ ...bodyStyle, fontSize: '16px' }}>{ms.detail}</div>
-              </div>
-            ))}
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: '15px',
+                      fontWeight: 700,
+                      color: idx === count - 1 ? colors.accent : colors.muted,
+                    }}
+                    {...editableCustomProps(el.id, ms.index, (val) => patchMs({ index: val }))}
+                  >
+                    {ms.index}
+                  </span>
+                  <div
+                    style={{ ...headingStyle, fontSize: '20px', fontWeight: 700 }}
+                    {...editableCustomProps(el.id, ms.label, (val) => patchMs({ label: val }))}
+                  >
+                    {ms.label}
+                  </div>
+                  <div
+                    style={{ ...bodyStyle, fontSize: '16px' }}
+                    {...editableCustomProps(el.id, ms.detail, (val) => patchMs({ detail: val }))}
+                  >
+                    {ms.detail}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       );
@@ -2537,7 +2624,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             className="relative z-10 flex items-center justify-between"
             style={{ padding: `${padY * 0.75}px ${padX * 0.85}px` }}
           >
-            {el.content.eyebrow && <span style={eyebrowStyle}>{el.content.eyebrow}</span>}
+            {el.content.eyebrow && (
+              <span style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+                {el.content.eyebrow}
+              </span>
+            )}
             <span
               style={{
                 fontFamily: `'IBM Plex Mono', monospace`,
@@ -2552,10 +2643,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             className="relative z-10 flex items-end justify-between"
             style={{ padding: `${padY * 0.75}px ${padX * 0.85}px` }}
           >
-            <div style={{ ...headingStyle, fontSize: '21px', fontWeight: 700 }}>
+            <div
+              style={{ ...headingStyle, fontSize: '21px', fontWeight: 700 }}
+              {...editableProps(el.id, 'subtitle', el.content.subtitle || 'Product Screen Showcase')}
+            >
               {el.content.subtitle || 'Product Screen Showcase'}
             </div>
-            <span style={{ ...bodyStyle, fontSize: '15px' }}>Editable Mockup Frame</span>
+            <span
+              style={{ ...bodyStyle, fontSize: '15px' }}
+              {...editableProps(el.id, 'mediaLabel', el.content.mediaLabel || 'Editable Mockup Frame')}
+            >
+              {el.content.mediaLabel || 'Editable Mockup Frame'}
+            </span>
           </div>
         </div>
       );
@@ -2636,7 +2735,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 )}
               </svg>
             </div>
-            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+            {el.content.eyebrow && (
+              <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+                {el.content.eyebrow}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col gap-2">
@@ -2677,7 +2780,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           className="w-full h-full flex flex-col justify-between"
           style={{ padding: `${padY}px ${padX}px` }}
         >
-          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
           <div
             className="tabular-nums"
             style={{
@@ -3162,11 +3269,15 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           style={{ padding: `${padY}px ${padX}px` }}
         >
           <div className="flex items-center justify-between gap-4">
-            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+            {el.content.eyebrow && (
+              <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+                {el.content.eyebrow}
+              </div>
+            )}
             <div className="grid grid-cols-4 gap-3 w-[64%]">
-              {cols.map((col) => (
+              {cols.map((col, cIdx) => (
                 <div
-                  key={col}
+                  key={cIdx}
                   className="tabular-nums"
                   style={{
                     fontFamily: `'IBM Plex Mono', monospace`,
@@ -3174,6 +3285,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                     fontWeight: 600,
                     color: colors.muted,
                   }}
+                  {...editableCustomProps(el.id, col, (val) => {
+                    const nextCols = cols.map((c, i) => (i === cIdx ? val : c));
+                    onUpdateElementContent?.(el.id, { ganttColumns: nextCols });
+                  })}
                 >
                   {col}
                 </div>
@@ -3182,68 +3297,77 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           </div>
 
           <div className="flex-1 flex flex-col justify-center gap-3.5 min-h-0">
-            {rows.map((row, idx) => (
-              <div
-                key={row.phase + idx}
-                className="flex items-center gap-5 py-2.5"
-                style={{ borderTop: `1px solid ${palette.border}` }}
-              >
-                <div className="w-[34%] flex items-baseline gap-3.5 shrink-0 min-w-0">
-                  <span
-                    className="tabular-nums"
-                    style={{
-                      fontFamily: `'${dna.headingFont}', sans-serif`,
-                      fontSize: '22px',
-                      fontWeight: 700,
-                      color: row.highlighted ? colors.accent : colors.muted,
-                    }}
-                  >
-                    {row.phase}
-                  </span>
-                  <span
-                    className="truncate"
-                    style={{
-                      ...headingStyle,
-                      fontSize: '22px',
-                      fontWeight: 600,
-                    }}
-                  >
-                    {row.title}
-                  </span>
-                </div>
-
+            {rows.map((row, idx) => {
+              const patchRow = (patch: Partial<typeof row>) => {
+                const next = rows.map((r, i) => (i === idx ? { ...r, ...patch } : r));
+                onUpdateElementContent?.(el.id, { ganttRows: next });
+              };
+              return (
                 <div
-                  className="flex-1 relative h-11 overflow-hidden"
-                  style={{
-                    backgroundColor: palette.isDark
-                      ? 'rgba(255,255,255,0.05)'
-                      : 'rgba(17,19,21,0.04)',
-                    borderRadius: `${Math.min(10, dna.cornerRadius * 0.6)}px`,
-                  }}
+                  key={idx}
+                  className="flex items-center gap-5 py-2.5"
+                  style={{ borderTop: `1px solid ${palette.border}` }}
                 >
-                  <div
-                    className="absolute top-1.5 bottom-1.5 flex items-center justify-between px-4"
-                    style={{
-                      left: `${row.startPct}%`,
-                      width: `${row.spanPct}%`,
-                      backgroundColor: row.highlighted ? palette.accent : palette.accentSoft,
-                      color: row.highlighted ? palette.textOnAccent : palette.textOnAccentSoft,
-                      borderRadius: `${Math.min(8, dna.cornerRadius * 0.5)}px`,
-                    }}
-                  >
+                  <div className="w-[34%] flex items-baseline gap-3.5 shrink-0 min-w-0">
                     <span
+                      className="tabular-nums"
                       style={{
-                        fontFamily: `'${dna.bodyFont}', sans-serif`,
-                        fontSize: '15px',
+                        fontFamily: `'${dna.headingFont}', sans-serif`,
+                        fontSize: '22px',
+                        fontWeight: 700,
+                        color: row.highlighted ? colors.accent : colors.muted,
+                      }}
+                      {...editableCustomProps(el.id, row.phase, (val) => patchRow({ phase: val }))}
+                    >
+                      {row.phase}
+                    </span>
+                    <span
+                      className="truncate"
+                      style={{
+                        ...headingStyle,
+                        fontSize: '22px',
                         fontWeight: 600,
                       }}
+                      {...editableCustomProps(el.id, row.title, (val) => patchRow({ title: val }))}
                     >
-                      {row.tag}
+                      {row.title}
                     </span>
                   </div>
+
+                  <div
+                    className="flex-1 relative h-11 overflow-hidden"
+                    style={{
+                      backgroundColor: palette.isDark
+                        ? 'rgba(255,255,255,0.05)'
+                        : 'rgba(17,19,21,0.04)',
+                      borderRadius: `${Math.min(10, dna.cornerRadius * 0.6)}px`,
+                    }}
+                  >
+                    <div
+                      className="absolute top-1.5 bottom-1.5 flex items-center justify-between px-4"
+                      style={{
+                        left: `${row.startPct}%`,
+                        width: `${row.spanPct}%`,
+                        backgroundColor: row.highlighted ? palette.accent : palette.accentSoft,
+                        color: row.highlighted ? palette.textOnAccent : palette.textOnAccentSoft,
+                        borderRadius: `${Math.min(8, dna.cornerRadius * 0.5)}px`,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: `'${dna.bodyFont}', sans-serif`,
+                          fontSize: '15px',
+                          fontWeight: 600,
+                        }}
+                        {...editableCustomProps(el.id, row.tag, (val) => patchRow({ tag: val }))}
+                      >
+                        {row.tag}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       );
@@ -3258,7 +3382,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           style={{ padding: `${padY}px ${padX}px` }}
         >
           <div className="flex flex-col gap-1.5">
-            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+            {el.content.eyebrow && (
+              <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+                {el.content.eyebrow}
+              </div>
+            )}
             {el.content.title && (
               <div
                 style={{ ...headingStyle, fontSize: `${typeScale.h2}px`, fontWeight: 700 }}
@@ -3273,8 +3401,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             {stages.map((st, idx) => {
               const isFirst = idx === 0;
               const isLast = idx === stages.length - 1;
+              const patchStage = (patch: Partial<typeof st>) => {
+                const next = stages.map((s, i) => (i === idx ? { ...s, ...patch } : s));
+                onUpdateElementContent?.(el.id, { funnelStages: next });
+              };
               return (
-                <div key={st.stage + idx} className="flex items-center gap-5">
+                <div key={idx} className="flex items-center gap-5">
                   <div className="flex-1 flex flex-col gap-1.5">
                     <div className="flex items-baseline justify-between gap-3">
                       <span
@@ -3283,10 +3415,16 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                           fontSize: '20px',
                           fontWeight: 600,
                         }}
+                        {...editableCustomProps(el.id, st.stage, (val) => patchStage({ stage: val }))}
                       >
                         {st.stage}
                       </span>
-                      <span style={{ ...bodyStyle, fontSize: '16px' }}>{st.note}</span>
+                      <span
+                        style={{ ...bodyStyle, fontSize: '16px' }}
+                        {...editableCustomProps(el.id, st.note, (val) => patchStage({ note: val }))}
+                      >
+                        {st.note}
+                      </span>
                     </div>
                     <div
                       className="h-9 flex items-center px-4"
@@ -3304,6 +3442,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                           fontSize: '17px',
                           fontWeight: 600,
                         }}
+                        {...editableCustomProps(el.id, st.value, (val) => patchStage({ value: val }))}
                       >
                         {st.value}
                       </span>
@@ -3508,7 +3647,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           style={{ padding: `${padY}px ${padX}px` }}
         >
           <div className="flex flex-col gap-2">
-            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+            {el.content.eyebrow && (
+              <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+                {el.content.eyebrow}
+              </div>
+            )}
             {el.content.title && (
               <div
                 style={{ ...headingStyle, fontSize: `${typeScale.h2}px`, fontWeight: 700 }}
@@ -3519,37 +3662,50 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             )}
           </div>
           <div className="flex-1 flex flex-col justify-center divide-y" style={{ borderColor: palette.border }}>
-            {items.map((item) => (
-              <div
-                key={item.number}
-                className="flex items-baseline gap-6 py-3.5"
-                style={{ borderColor: palette.border }}
-              >
-                <span
-                  className="tabular-nums shrink-0"
-                  style={{
-                    fontFamily: `'${dna.headingFont}', sans-serif`,
-                    fontSize: '26px',
-                    fontWeight: 700,
-                    color: colors.accent,
-                  }}
+            {items.map((item, idx) => {
+              const patchItem = (patch: Partial<typeof item>) => {
+                const next = items.map((it, i) => (i === idx ? { ...it, ...patch } : it));
+                onUpdateElementContent?.(el.id, { agendaItems: next });
+              };
+              return (
+                <div
+                  key={idx}
+                  className="flex items-baseline gap-6 py-3.5"
+                  style={{ borderColor: palette.border }}
                 >
-                  {item.number}
-                </span>
-                <div className="flex flex-col gap-0.5 min-w-0">
-                  <div
+                  <span
+                    className="tabular-nums shrink-0"
                     style={{
-                      ...headingStyle,
-                      fontSize: '24px',
-                      fontWeight: 600,
+                      fontFamily: `'${dna.headingFont}', sans-serif`,
+                      fontSize: '26px',
+                      fontWeight: 700,
+                      color: colors.accent,
                     }}
+                    {...editableCustomProps(el.id, item.number, (val) => patchItem({ number: val }))}
                   >
-                    {item.title}
+                    {item.number}
+                  </span>
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <div
+                      style={{
+                        ...headingStyle,
+                        fontSize: '24px',
+                        fontWeight: 600,
+                      }}
+                      {...editableCustomProps(el.id, item.title, (val) => patchItem({ title: val }))}
+                    >
+                      {item.title}
+                    </div>
+                    <div
+                      style={{ ...bodyStyle, fontSize: '18px' }}
+                      {...editableCustomProps(el.id, item.detail, (val) => patchItem({ detail: val }))}
+                    >
+                      {item.detail}
+                    </div>
                   </div>
-                  <div style={{ ...bodyStyle, fontSize: '18px' }}>{item.detail}</div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       );
@@ -3573,7 +3729,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           style={{ padding: `${padY}px ${padX}px` }}
         >
           <div className="flex flex-col gap-3">
-            {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+            {el.content.eyebrow && (
+              <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+                {el.content.eyebrow}
+              </div>
+            )}
             <div
               style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
               {...editableProps(el.id, 'title', el.content.title)}
@@ -3595,7 +3755,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 >
                   0{idx + 1}
                 </span>
-                <div style={{ ...bodyStyle, color: colors.text, opacity: 0.92, fontSize: '21px' }}>
+                <div
+                  style={{ ...bodyStyle, color: colors.text, opacity: 0.92, fontSize: '21px' }}
+                  {...editableCustomProps(el.id, b, (val) => {
+                    const next = bullets.map((item, i) => (i === idx ? val : item));
+                    onUpdateElementContent?.(el.id, { bullets: next });
+                  })}
+                >
                   {b}
                 </div>
               </div>
@@ -3631,6 +3797,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 color: el.fillType === 'accent' ? colors.text : colors.accent,
                 lineHeight: 1,
               }}
+              {...editableProps(el.id, 'stepIndex', el.content.stepIndex)}
             >
               {el.content.stepIndex}
             </span>
@@ -3683,7 +3850,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           className="w-full h-full flex flex-col justify-between"
           style={{ padding: `${padY + 14}px ${padX + 14}px` }}
         >
-          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
           <div
             style={{
               ...headingStyle,
@@ -3728,7 +3899,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           className="w-full h-full flex flex-col justify-between"
           style={{ padding: `${padY}px ${padX}px` }}
         >
-          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
           <div
             className="tabular-nums"
             style={{
@@ -3738,6 +3913,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               lineHeight: 0.9,
               letterSpacing: '-0.04em',
             }}
+            {...editableProps(el.id, 'stepIndex', el.content.stepIndex)}
           >
             {el.content.stepIndex}
           </div>
@@ -3752,7 +3928,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           className="w-full h-full flex flex-col justify-between"
           style={{ padding: `${padY}px ${padX}px` }}
         >
-          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
           <div className="flex-1 flex items-center justify-center my-4">
             <div
               className="relative flex items-center justify-center px-14 py-9"
@@ -3781,7 +3961,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             </div>
           </div>
           {el.content.subtitle && (
-            <div style={{ ...bodyStyle, fontSize: '18px' }}>{el.content.subtitle}</div>
+            <div
+              style={{ ...bodyStyle, fontSize: '18px' }}
+              {...editableProps(el.id, 'subtitle', el.content.subtitle)}
+            >
+              {el.content.subtitle}
+            </div>
           )}
         </div>
       );
@@ -3796,8 +3981,15 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           style={{ padding: `${padY}px ${padX}px` }}
         >
           <div className="flex items-baseline justify-between gap-4">
-            <div style={eyebrowStyle}>{el.content.eyebrow}</div>
-            <div style={{ ...bodyStyle, fontSize: '17px' }}>{el.content.title}</div>
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+            <div
+              style={{ ...bodyStyle, fontSize: '17px' }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
+              {el.content.title}
+            </div>
           </div>
           <div
             className="flex-1 grid gap-4"
@@ -3808,13 +4000,17 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   : 'repeat(2, minmax(0, 1fr))',
             }}
           >
-            {swatches.map((sw) => {
+            {swatches.map((sw, sIdx) => {
               const swContrast = contrastRatio(sw.hex, '#FFFFFF') >= contrastRatio(sw.hex, '#111315')
                 ? '#FFFFFF'
                 : '#111315';
+              const patchSw = (patch: Partial<typeof sw>) => {
+                const next = swatches.map((item, i) => (i === sIdx ? { ...item, ...patch } : item));
+                onUpdateElementContent?.(el.id, { swatches: next });
+              };
               return (
                 <div
-                  key={sw.label}
+                  key={sIdx}
                   className="flex flex-col justify-between p-4"
                   style={{
                     backgroundColor: sw.hex,
@@ -3824,7 +4020,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span style={{ fontSize: '15px', fontWeight: 600 }}>{sw.label}</span>
+                    <span
+                      style={{ fontSize: '15px', fontWeight: 600 }}
+                      {...editableCustomProps(el.id, sw.label, (val) => patchSw({ label: val }))}
+                    >
+                      {sw.label}
+                    </span>
                     <span className="tabular-nums" style={{ fontSize: '14px', opacity: 0.78 }}>
                       {sw.ratio}
                     </span>
@@ -3836,7 +4037,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                     >
                       {sw.hex}
                     </span>
-                    <span style={{ fontSize: '13px', opacity: 0.76 }}>{sw.role}</span>
+                    <span
+                      style={{ fontSize: '13px', opacity: 0.76 }}
+                      {...editableCustomProps(el.id, sw.role, (val) => patchSw({ role: val }))}
+                    >
+                      {sw.role}
+                    </span>
                   </div>
                 </div>
               );
@@ -3853,7 +4059,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           className="w-full h-full flex flex-col justify-between gap-3"
           style={{ padding: `${padY}px ${padX}px` }}
         >
-          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
           <div className="flex items-baseline justify-between gap-6">
             <div
               style={{
@@ -3866,10 +4076,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               Aa
             </div>
             <div className="flex-1 flex flex-col gap-1">
-              <div style={{ ...headingStyle, fontSize: '30px', fontWeight: 700 }}>
+              <div
+                style={{ ...headingStyle, fontSize: '30px', fontWeight: 700 }}
+                {...editableProps(el.id, 'title', el.content.title)}
+              >
                 {el.content.title}
               </div>
-              <div style={{ ...bodyStyle, fontSize: '18px' }}>{el.content.subtitle}</div>
+              <div
+                style={{ ...bodyStyle, fontSize: '18px' }}
+                {...editableProps(el.id, 'subtitle', el.content.subtitle)}
+              >
+                {el.content.subtitle}
+              </div>
             </div>
           </div>
           <div
@@ -3897,7 +4115,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           className="w-full h-full flex flex-col justify-between gap-4"
           style={{ padding: `${padY}px ${padX}px` }}
         >
-          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
           <div className="flex-1 grid grid-cols-12 gap-1.5 py-2">
             {Array.from({ length: 12 }).map((_, i) => (
               <div
@@ -3911,10 +4133,18 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             ))}
           </div>
           <div className="flex flex-col gap-0.5">
-            <div style={{ ...headingStyle, fontSize: '26px', fontWeight: 700 }}>
+            <div
+              style={{ ...headingStyle, fontSize: '26px', fontWeight: 700 }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
               {el.content.title}
             </div>
-            <div style={{ ...bodyStyle, fontSize: '17px' }}>{el.content.subtitle}</div>
+            <div
+              style={{ ...bodyStyle, fontSize: '17px' }}
+              {...editableProps(el.id, 'subtitle', el.content.subtitle)}
+            >
+              {el.content.subtitle}
+            </div>
           </div>
         </div>
       );
@@ -4055,7 +4285,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
         {/* Slide Elements */}
         {elements.map((el) => {
-          const colors = resolveElementColors(el.fillType, palette, el.customBgHex);
+          if (el.hidden) return null;
+          const colors = resolveElementColors(el.fillType, palette, el.customBgHex, el.inkTone);
           const isCoupled = coupledIds.includes(el.id);
           const isSwapTarget = swapTargetId === el.id;
           const isGhostDragging = dragGhostOffset?.id === el.id;
@@ -4091,7 +4322,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 : '0 14px 34px rgba(15,23,42,0.08)'
               : 'none';
 
+          const effectsCss = buildElementEffectsCss(el.effects, shadowStyle, borderStyle);
           const hasTextOffset = Boolean(el.textOffsetX || el.textOffsetY);
+          const baseOpacity = effectsCss.opacity !== undefined ? Number(effectsCss.opacity) : 1;
 
           return (
             <div
@@ -4115,13 +4348,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 onContextMenuCanvas({ clientX: e.clientX, clientY: e.clientY, elementId: el.id });
               }}
               onDoubleClick={(e) => {
-                if (!interactive || !isCroppableElement(el)) return;
+                if (!interactive || el.locked || !isCroppableElement(el)) return;
                 e.stopPropagation();
                 selectIds([el.id]);
                 setActiveCroppingId(el.id);
               }}
               onDragOver={(e) => {
-                if (!interactive || !isPhotoFrame) return;
+                if (!interactive || el.locked || !isPhotoFrame) return;
                 e.preventDefault();
                 e.stopPropagation();
                 e.dataTransfer.dropEffect = 'copy';
@@ -4134,7 +4367,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 }
               }}
               onDrop={(e) => {
-                if (!interactive || !isPhotoFrame) return;
+                if (!interactive || el.locked || !isPhotoFrame) return;
                 e.preventDefault();
                 e.stopPropagation();
                 setFileDragOverId(null);
@@ -4153,20 +4386,25 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   ? 'transparent'
                   : el.gradient
                   ? el.gradient.stops[0]?.color || colors.bg
-                  : isPhotoFrame && !isPortraitCutout && !hasFill
+                  : isPhotoFrame && !isPortraitCutout && !hasFill && !el.content.customImageDataUrl
                   ? palette.surfaceAlt
                   : colors.bg,
                 backgroundImage:
                   isPaletteSwatch ? undefined : buildCssGradient(el.gradient),
                 borderRadius: `${radius}px`,
-                border: borderStyle,
-                boxShadow: shadowStyle,
+                border: isPaletteSwatch ? 'none' : effectsCss.border ?? borderStyle,
+                boxShadow: isPaletteSwatch ? 'none' : effectsCss.boxShadow ?? shadowStyle,
+                filter: effectsCss.filter,
+                backdropFilter: isPaletteSwatch ? undefined : effectsCss.backdropFilter,
+                WebkitBackdropFilter: isPaletteSwatch
+                  ? undefined
+                  : (effectsCss as Record<string, string | undefined>).WebkitBackdropFilter,
                 overflow: isPaletteSwatch ? 'visible' : 'hidden',
-                cursor: interactive && !isSpaceHeld ? 'move' : 'default',
+                cursor: el.locked ? 'default' : interactive && !isSpaceHeld ? 'move' : 'default',
                 transform: isGhostDragging
                   ? `translate3d(${dragGhostOffset.dx}px, ${dragGhostOffset.dy}px, 0)`
                   : undefined,
-                opacity: isGhostDragging ? 0.78 : 1,
+                opacity: isGhostDragging ? Math.min(0.78, baseOpacity) : baseOpacity,
                 zIndex: isGhostDragging
                   ? 25
                   : isFileDropHot

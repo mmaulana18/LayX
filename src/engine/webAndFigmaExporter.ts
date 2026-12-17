@@ -25,6 +25,7 @@ import {
   computeDeckPageNumbers,
   formatPageNumberValue,
 } from './pageNumberEngine';
+import { buildSvgFilterForEffects, hexToRgba } from './effectsEngine';
 
 function escXml(str: string): string {
   return String(str)
@@ -117,7 +118,11 @@ function baseSvgTextBlock(opts: {
   return `<text${idAttr} font-family="${escXml(opts.fontFamily)}" font-size="${opts.fontSize}" font-weight="${opts.fontWeight ?? 400}"${fsAttr}${tdAttr} fill="${opts.fill}"${opAttr}${anchorAttr}${lsAttr}>${tspans}</text>`;
 }
 
-function resolveColors(fillType: LayoutElement['fillType'], p: PaletteTokens) {
+function resolveColors(
+  fillType: LayoutElement['fillType'],
+  p: PaletteTokens,
+  inkTone?: LayoutElement['inkTone']
+) {
   switch (fillType) {
     case 'accent':
       return { bg: p.accent, fg: p.textOnAccent, muted: p.textOnAccent, border: 'none' };
@@ -144,8 +149,18 @@ function resolveColors(fillType: LayoutElement['fillType'], p: PaletteTokens) {
         muted: p.mutedOnSurface,
         border: p.border,
       };
-    default:
+    default: {
+      if (inkTone === 'accent') {
+        return { bg: 'none', fg: p.textOnAccent, muted: p.textOnAccent, border: 'none' };
+      }
+      if (inkTone === 'accentSoft') {
+        return { bg: 'none', fg: p.textOnAccentSoft, muted: p.mutedOnSurface, border: 'none' };
+      }
+      if (inkTone === 'surface') {
+        return { bg: 'none', fg: p.textOnSurface, muted: p.mutedOnSurface, border: 'none' };
+      }
       return { bg: 'none', fg: p.textOnBg, muted: p.mutedOnBg, border: 'none' };
+    }
   }
 }
 
@@ -238,6 +253,7 @@ function renderPhoneFrameSvg(
 }
 
 function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx: number): string {
+  if (rawEl.hidden) return '';
   const { palette, surfaceStyle } = slide.dna;
   const specimenActive = slide.specimenMode !== false;
   const el: LayoutElement = {
@@ -283,7 +299,7 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
     });
   };
   const customResolved = el.customBgHex ? getContrastColorsForHex(el.customBgHex) : null;
-  const resolved = resolveColors(el.fillType, palette);
+  const resolved = resolveColors(el.fillType, palette, el.inkTone);
   const bg = customResolved ? customResolved.bg : resolved.bg;
   const fg = el.textColorOverride || (customResolved ? customResolved.text : resolved.fg);
   const muted = el.textColorOverride || (customResolved ? customResolved.muted : resolved.muted);
@@ -297,16 +313,27 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
   const iw = Math.max(40, el.w - pad * 2);
   const ih = Math.max(40, el.h - pad * 2);
   const c = el.content;
-  const layerLabel = `${String(orderIdx + 1).padStart(2, '0')} · ${el.hierarchyTag || el.role}`;
+  const layerLabel = `${String(orderIdx + 1).padStart(2, '0')} · ${el.layerName || el.hierarchyTag || el.role}`;
+  const fxFilterId = `fx_${cleanLayerName(el.id).replace(/[^a-zA-Z0-9]/g, '')}_${orderIdx}`;
+  const fxSvg = buildSvgFilterForEffects(fxFilterId, el.effects);
 
   const parts: string[] = [];
-  parts.push(`<g id="${cleanLayerName(layerLabel)}">`);
+  if (fxSvg.defs) parts.push(fxSvg.defs);
+  parts.push(`<g id="${cleanLayerName(layerLabel)}"${fxSvg.filterAttr}${fxSvg.opacityAttr}>`);
 
   // Container surface rect (Gradient or Solid) — skipped for color-palette so no ghost parent box renders behind swatches
-  const strokeAttr =
-    surfaceStyle === 'outlined' && border !== 'none'
-      ? ` stroke="${border}" stroke-width="1.5"`
+  const customStroke = el.effects?.stroke?.enabled && el.effects.stroke.width > 0 ? el.effects.stroke : null;
+  const dashAttr =
+    customStroke?.style === 'dashed'
+      ? ` stroke-dasharray="10 6"`
+      : customStroke?.style === 'dotted'
+      ? ` stroke-dasharray="3 5"`
       : '';
+  const strokeAttr = customStroke
+    ? ` stroke="${hexToRgba(customStroke.color, customStroke.opacity)}" stroke-width="${customStroke.width}"${dashAttr}`
+    : surfaceStyle === 'outlined' && border !== 'none'
+    ? ` stroke="${border}" stroke-width="1.5"`
+    : '';
   if (el.boxMode !== 'color-palette') {
     if (el.gradient && el.gradient.stops && el.gradient.stops.length >= 2) {
       const gradId = `grad_${cleanLayerName(el.id).replace(/[^a-zA-Z0-9]/g, '')}_${orderIdx}`;
@@ -316,6 +343,10 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
     } else if (bg !== 'none') {
       parts.push(
         `<rect id="Surface" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" fill="${bg}"${strokeAttr} />`
+      );
+    } else if (customStroke) {
+      parts.push(
+        `<rect id="Stroke Frame" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" fill="none"${strokeAttr} />`
       );
     }
   }
@@ -1084,7 +1115,7 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
       return parts.join('');
     }
 
-    if (chartKind !== 'bar' && chartKind !== 'custom-svg') {
+    if (chartKind !== 'custom-svg') {
       const nativeSvg = buildNativeChartSvg({
         kind: chartKind,
         bars,
