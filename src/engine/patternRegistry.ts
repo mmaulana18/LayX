@@ -74,6 +74,23 @@ export const PATTERN_CATEGORIES: { id: PatternCategory; label: string }[] = [
 export const CURATED_PATTERNS: PatternSpec[] = [
   // COVER
   {
+    id: 'cover-editorial-portrait',
+    name: 'Editorial Portrait Ribbon',
+    category: 'cover',
+    intent: 'Personal, creator, or executive story cover pairing a two-weight display headline and soft highlight ribbon with a bottom-anchored portrait cutout.',
+    gridTheory: '12-Col Editorial · Overlapping Highlight Band + Flush Portrait Cutout',
+    whitespaceTarget: '36–44%',
+    recommendedStyle: 'warm-organic',
+    antiSlopRule: 'Keep the intro line and italic metadata unboxed; let the single rounded highlight band carry the chromatic anchor behind the portrait.',
+    slotBudget: { headlineMaxWords: 5, subtitleMaxWords: 6, itemsMin: 0, itemsMax: 0, itemBodyMaxWords: 0 },
+    canvasMode: 'presentation',
+    archetype: 'cover',
+    structure: 'editorial',
+    proportionSystem: 'split-60-40',
+    contextPatch: { coverTopology: 'editorial-portrait' },
+    previewSeed: 1004,
+  },
+  {
     id: 'cover-color-mosaic',
     name: 'Editorial Color-Block Mosaic',
     category: 'cover',

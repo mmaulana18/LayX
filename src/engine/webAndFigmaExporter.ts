@@ -293,6 +293,55 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
     );
   }
 
+  // Universal Photo Frame Mode (Editorial / Bento box converted to Photo Frame)
+  if (el.boxMode === 'photo-frame') {
+    const isPortraitCutout = c.mediaStyle === 'portrait-cutout';
+    if (c.customImageDataUrl) {
+      const clipId = `clip-photo-${cleanLayerName(el.id).replace(/[^a-zA-Z0-9_-]/g, '')}-${orderIdx}`;
+      const preserve =
+        isPortraitCutout && !el.photoFit
+          ? 'xMidYMax meet'
+          : el.photoFit === 'contain'
+          ? 'xMidYMid meet'
+          : 'xMidYMid slice';
+      parts.push(
+        `<defs><clipPath id="${clipId}"><rect x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" /></clipPath></defs>`
+      );
+      parts.push(
+        `<image id="Photo Frame Image" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" href="${c.customImageDataUrl}" preserveAspectRatio="${preserve}" clip-path="url(#${clipId})" />`
+      );
+      parts.push('</g>');
+      return parts.join('');
+    }
+    if (!isPortraitCutout) {
+      if (bg === 'none') {
+        parts.push(
+          `<rect id="Photo Frame Surface" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" fill="${palette.surfaceAlt}" />`
+        );
+      }
+      parts.push(
+        `<rect id="Photo Frame Guide" x="${Math.round(el.x + 14)}" y="${Math.round(el.y + 14)}" width="${Math.max(20, Math.round(el.w - 28))}" height="${Math.max(20, Math.round(el.h - 28))}" rx="${Math.max(4, r - 4)}" fill="none" stroke="${palette.border}" stroke-width="2" stroke-dasharray="8 8" />`
+      );
+      parts.push(
+        svgTextBlock({
+          id: 'Photo Frame Label',
+          x: Math.round(el.x + el.w / 2),
+          y: Math.round(el.y + el.h / 2 - 12),
+          text: 'Drop Photo Here',
+          fontFamily: headingFont,
+          fontSize: 20,
+          fontWeight: 600,
+          fill: muted,
+          maxWidth: Math.max(80, el.w - 48),
+          maxLines: 1,
+          anchor: 'middle',
+        })
+      );
+      parts.push('</g>');
+      return parts.join('');
+    }
+  }
+
   // Connector Rail
   if (el.role === 'connector-rail') {
     const nodes = c.railNodes || [0.12, 0.37, 0.63, 0.88];
@@ -1045,6 +1094,31 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
   }
 
   if (el.role === 'media-placeholder' || el.role === 'illustration-frame') {
+    if (c.customImageDataUrl) {
+      const preserve = c.mediaStyle === 'portrait-cutout' ? 'xMidYMax meet' : 'xMidYMid slice';
+      parts.push(
+        `<image id="Uploaded Visual" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" href="${c.customImageDataUrl}" preserveAspectRatio="${preserve}" />`
+      );
+      parts.push('</g>');
+      return parts.join('');
+    }
+    if (c.mediaStyle === 'portrait-cutout') {
+      const cx = Math.round(el.x + el.w * 0.51);
+      const bottomY = Math.round(el.y + el.h);
+      parts.push(`<g id="Portrait Cutout Guide">`);
+      parts.push(
+        `<ellipse id="Subject Aura" cx="${cx}" cy="${Math.round(el.y + el.h * 0.43)}" rx="${Math.round(el.w * 0.32)}" ry="${Math.round(el.h * 0.32)}" fill="${palette.surfaceAlt}" fill-opacity="0.48" />`
+      );
+      parts.push(
+        `<path id="Shoulders Silhouette" d="M ${Math.round(el.x + el.w * 0.11)} ${bottomY} C ${Math.round(el.x + el.w * 0.13)} ${Math.round(el.y + el.h * 0.82)} ${Math.round(el.x + el.w * 0.23)} ${Math.round(el.y + el.h * 0.72)} ${Math.round(el.x + el.w * 0.37)} ${Math.round(el.y + el.h * 0.7)} L ${Math.round(el.x + el.w * 0.65)} ${Math.round(el.y + el.h * 0.7)} C ${Math.round(el.x + el.w * 0.79)} ${Math.round(el.y + el.h * 0.72)} ${Math.round(el.x + el.w * 0.89)} ${Math.round(el.y + el.h * 0.82)} ${Math.round(el.x + el.w * 0.91)} ${bottomY} Z" fill="${palette.accent}" fill-opacity="0.16" stroke="${palette.accent}" stroke-opacity="0.45" stroke-width="2.5" stroke-dasharray="10 10" />`
+      );
+      parts.push(
+        `<ellipse id="Head Silhouette" cx="${cx}" cy="${Math.round(el.y + el.h * 0.4)}" rx="${Math.round(el.w * 0.18)}" ry="${Math.round(el.h * 0.23)}" fill="${palette.accent}" fill-opacity="0.14" stroke="${palette.accent}" stroke-opacity="0.45" stroke-width="2.5" stroke-dasharray="10 10" />`
+      );
+      parts.push('</g>');
+      parts.push('</g>');
+      return parts.join('');
+    }
     if (c.primitives && c.primitives.length > 0) {
       parts.push(`<g id="Vector Composition">`);
       c.primitives.forEach((prim, idx) => {
@@ -1165,6 +1239,37 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
   }
 
   if (c.title) {
+    if (c.displayBand === 'ribbon' || c.displayBand === 'lead' || c.displayBand === 'minimal-tag') {
+      const bandSize =
+        c.displayBand === 'ribbon' ? 112 : c.displayBand === 'lead' ? 96 : 30;
+      const bandWeight =
+        c.displayBand === 'ribbon' ? 800 : 400;
+      const bandX = c.displayBand === 'ribbon' ? el.x + 32 : el.x;
+      const bandY =
+        c.displayBand === 'ribbon'
+          ? el.y + Math.round((el.h - bandSize) / 2)
+          : c.displayBand === 'lead'
+          ? el.y + Math.max(0, el.h - bandSize - 6)
+          : el.y + Math.round((el.h - bandSize) / 2);
+      parts.push(
+        svgTextBlock({
+          id: c.displayBand === 'ribbon' ? 'Ribbon Headline' : c.displayBand === 'lead' ? 'Lead Headline' : 'Editorial Tag',
+          x: bandX,
+          y: bandY,
+          text: c.title,
+          fontFamily: c.displayBand === 'minimal-tag' ? bodyFont : headingFont,
+          fontSize: bandSize,
+          fontWeight: bandWeight,
+          fill: fg,
+          maxWidth: c.displayBand === 'ribbon' ? Math.max(240, el.w - 64) : el.w,
+          maxLines: 1,
+          lineHeight: 1.04,
+        })
+      );
+      parts.push('</g>');
+      return parts.join('');
+    }
+
     const isHero = el.role === 'hero-text' || el.tier === 'hero' || el.role === 'quote-block';
     const tSize =
       el.role === 'quote-block'

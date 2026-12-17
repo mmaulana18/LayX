@@ -2178,16 +2178,145 @@ export function generateEditorialLayout(
     }
 
     // ----------------------------------------------------------------
-    // 5. COVER DESIGN (5 Distinct Cover Topologies)
+    // 5. COVER DESIGN (6 Distinct Cover Topologies)
     // ----------------------------------------------------------------
     case 'cover': {
       const base = COVER_SETS[Math.abs(seed) % COVER_SETS.length];
       const copy = { ...base, title: resolveHeadline(contextSpec.customTitle, base.title) };
       const topo = pickTopology<Exclude<CoverTopology, 'auto'>>(
         contextSpec.coverTopology,
-        ['asymmetric-split', 'panoramic-band', 'accent-monograph', 'editorial-poster', 'gallery-frame'],
+        [
+          'asymmetric-split',
+          'panoramic-band',
+          'accent-monograph',
+          'editorial-poster',
+          'gallery-frame',
+          'editorial-portrait',
+        ],
         rng
       );
+
+      if (topo === 'editorial-portrait') {
+        const customRaw = contextSpec.customTitle.trim();
+        let leadLine = 'A little story';
+        let ribbonLine = 'about me';
+        if (customRaw.length > 0) {
+          const words = customRaw.split(/\s+/);
+          if (words.length >= 2) {
+            const splitAt = Math.ceil(words.length / 2);
+            leadLine = words.slice(0, splitAt).join(' ');
+            ribbonLine = words.slice(splitAt).join(' ');
+          } else {
+            leadLine = contextSpec.brandName?.trim() || 'Introducing';
+            ribbonLine = customRaw;
+          }
+        }
+
+        const introText =
+          contextSpec.brandName?.trim() && contextSpec.brandName.trim() !== 'MODULA'
+            ? `Hello, This Is ${contextSpec.brandName.trim()}`
+            : 'Hello, This Is Me';
+
+        return {
+          elements: [
+            {
+              id: 'cov-port-intro',
+              x: 112,
+              y: 104,
+              w: 560,
+              h: 64,
+              tier: 'header',
+              role: 'header',
+              hierarchyTag: 'Intro · Tagline',
+              fillType: 'none',
+              weightScore: 1.0,
+              fontWeightOverride: 'normal',
+              editedFields: ['title'],
+              content: {
+                title: introText,
+                displayBand: 'minimal-tag',
+              },
+            },
+            {
+              id: 'cov-port-lead',
+              x: 112,
+              y: 336,
+              w: 780,
+              h: 128,
+              tier: 'hero',
+              role: 'hero-text',
+              hierarchyTag: 'H1 · Lead Line',
+              fillType: 'none',
+              weightScore: 2.6,
+              fontWeightOverride: 'normal',
+              editedFields: ['title'],
+              content: {
+                title: leadLine,
+                displayBand: 'lead',
+              },
+            },
+            {
+              id: 'cov-port-ribbon',
+              x: 84,
+              y: 472,
+              w: 968,
+              h: 168,
+              tier: 'hero',
+              role: 'hero-text',
+              hierarchyTag: 'Focal · Ribbon H1',
+              fillType: 'accentSoft',
+              cornerRadiusOverride: 28,
+              weightScore: 3.6,
+              fontWeightOverride: 'bold',
+              editedFields: ['title'],
+              content: {
+                title: ribbonLine,
+                displayBand: 'ribbon',
+              },
+            },
+            {
+              id: 'cov-port-portrait',
+              x: 836,
+              y: 104,
+              w: 980,
+              h: 976,
+              tier: 'hero',
+              role: 'media-placeholder',
+              hierarchyTag: 'Focal · Portrait Cutout',
+              fillType: 'none',
+              weightScore: 3.4,
+              editedFields: ['eyebrow', 'mediaLabel'],
+              content: {
+                eyebrow: 'PORTRAIT CUTOUT',
+                mediaLabel: 'Drop Transparent PNG Cutout',
+                mediaRatio: '1:1',
+                mediaStyle: 'portrait-cutout',
+              },
+            },
+            {
+              id: 'cov-port-footer',
+              x: 112,
+              y: 904,
+              w: 680,
+              h: 64,
+              tier: 'micro',
+              role: 'header',
+              hierarchyTag: 'Meta · Topics',
+              fillType: 'none',
+              weightScore: 1.0,
+              fontWeightOverride: 'normal',
+              fontStyleOverride: 'italic',
+              editedFields: ['title'],
+              content: {
+                title: 'Personal  •  Lifestyle  •  Everyday Me',
+                displayBand: 'minimal-tag',
+              },
+            },
+          ],
+          variantLabel: 'Cover · Editorial Portrait Ribbon',
+          splitTrace: 'COV-PORTRAIT-RIBBON',
+        };
+      }
 
       if (topo === 'asymmetric-split') {
         const leftW = snap8((innerW - g) * ratio);

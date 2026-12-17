@@ -166,6 +166,32 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   const [dragGhostOffset, setDragGhostOffset] = useState<{ id: string; dx: number; dy: number } | null>(
     null
   );
+  const [fileDragOverId, setFileDragOverId] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const pendingPhotoElIdRef = useRef<string | null>(null);
+
+  const isPhotoFrameEl = (el: LayoutElement): boolean => {
+    if (el.boxMode === 'photo-frame') return true;
+    if (el.boxMode === 'shape') return false;
+    return el.role === 'media-placeholder';
+  };
+
+  const applyPhotoFileToElement = (elId: string, file: File) => {
+    if (!onUpdateElementContent) return;
+    if (!file.type.startsWith('image/') && !/\.(png|jpe?g|webp|gif|svg)$/i.test(file.name)) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onStartHistoryBatch?.();
+        onUpdateElementContent(elId, {
+          customImageDataUrl: reader.result,
+          mediaLabel: file.name,
+        });
+        onSelectElement?.(elId);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   const { dna, elements, guides } = slide;
   const { palette } = dna;
@@ -557,8 +583,164 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       textTransform: isHexEyebrow ? 'uppercase' : undefined,
     };
 
+    // 0. UNIVERSAL PHOTO FRAME MODE (Any Editorial / Bento box switched to Photo Frame)
+    if (el.boxMode === 'photo-frame') {
+      const isPortraitCutout = el.content.mediaStyle === 'portrait-cutout';
+      const fitMode = el.photoFit || (isPortraitCutout ? 'contain' : 'cover');
+      const ratioLabel = `${(el.w / Math.max(1, el.h)).toFixed(2)}:1`;
+
+      if (el.content.customImageDataUrl) {
+        return (
+          <div className="w-full h-full relative overflow-hidden flex items-end justify-center">
+            <img
+              src={el.content.customImageDataUrl}
+              alt={el.content.mediaLabel || 'Placed photo'}
+              className={
+                isPortraitCutout && !el.photoFit
+                  ? 'w-full h-full object-contain object-bottom pointer-events-none select-none'
+                  : fitMode === 'contain'
+                  ? 'w-full h-full object-contain pointer-events-none select-none'
+                  : 'w-full h-full object-cover pointer-events-none select-none'
+              }
+              draggable={false}
+            />
+          </div>
+        );
+      }
+
+      if (!isPortraitCutout) {
+        const isCompactBox = el.w < 340 || el.h < 220;
+        const iconSize = isCompactBox ? 36 : 52;
+        return (
+          <div
+            className="w-full h-full relative flex flex-col items-center justify-center text-center select-none"
+            style={{ padding: isCompactBox ? '16px' : '28px' }}
+          >
+            {/* Clean dashed inner photo frame border */}
+            <div
+              className="absolute inset-3 pointer-events-none"
+              style={{
+                borderRadius: `${Math.max(4, (el.cornerRadiusOverride ?? dna.cornerRadius) - 4)}px`,
+                border: `2px dashed ${palette.border}`,
+              }}
+            />
+
+            {/* Minimalist editorial photo frame glyph */}
+            <svg
+              width={iconSize}
+              height={iconSize}
+              viewBox="0 0 48 48"
+              fill="none"
+              className="pointer-events-none mb-3"
+            >
+              <rect
+                x="5"
+                y="9"
+                width="38"
+                height="30"
+                rx="6"
+                stroke={palette.accent}
+                strokeWidth="2.4"
+                fill={palette.accentSoft}
+                fillOpacity="0.45"
+              />
+              <circle cx="17" cy="19" r="3.5" fill={palette.accent} />
+              <path
+                d="M8 34 L19 23 L27 31 L33 25 L41 34"
+                stroke={palette.accent}
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+
+            <div
+              className="pointer-events-none"
+              style={{
+                fontFamily: `'${activeHeadingFont}', sans-serif`,
+                fontSize: isCompactBox ? '19px' : '24px',
+                fontWeight: 600,
+                color: colors.text,
+                lineHeight: 1.2,
+              }}
+            >
+              Drop Photo Here
+            </div>
+
+            {!isCompactBox && (
+              <div
+                className="pointer-events-none mt-1.5"
+                style={{
+                  fontFamily: `'${activeBodyFont}', sans-serif`,
+                  fontSize: '16px',
+                  color: colors.muted,
+                }}
+              >
+                Drag &amp; drop PNG, JPG, or WebP · {ratioLabel}
+              </div>
+            )}
+
+            {interactive && onUpdateElementContent && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  pendingPhotoElIdRef.current = el.id;
+                  photoInputRef.current?.click();
+                }}
+                className="mt-4 px-4 py-2 rounded-lg font-medium transition-opacity hover:opacity-90 cursor-pointer relative z-10"
+                style={{
+                  backgroundColor: palette.accent,
+                  color: palette.textOnAccent,
+                  fontFamily: `'${activeBodyFont}', sans-serif`,
+                  fontSize: isCompactBox ? '14px' : '16px',
+                }}
+              >
+                Browse Image
+              </button>
+            )}
+          </div>
+        );
+      }
+    }
+
     // 1. HEADER BLOCK
     if (el.role === 'header') {
+      if (el.content.displayBand === 'minimal-tag') {
+        const tagSize = Math.round(30 * (el.fontScale ?? 1));
+        return (
+          <div
+            className={`w-full h-full flex items-center ${
+              el.align === 'center'
+                ? 'justify-center'
+                : el.align === 'right'
+                ? 'justify-end'
+                : 'justify-start'
+            }`}
+            style={{ padding: el.fillType === 'none' ? '0' : `${padY * 0.5}px ${padX * 0.75}px` }}
+          >
+            <div
+              style={{
+                ...bodyStyle,
+                color: colors.text,
+                fontSize: `${tagSize}px`,
+                fontWeight:
+                  el.fontWeightOverride === 'bold'
+                    ? 700
+                    : el.fontWeightOverride === 'medium'
+                    ? 500
+                    : 400,
+                lineHeight: 1.2,
+              }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
+              {el.content.title}
+            </div>
+          </div>
+        );
+      }
+
       const titleSize = computeAdaptiveFontSize({
         boxW: el.w,
         boxH: el.h * (el.content.subtitle ? 0.52 : 0.72),
@@ -607,6 +789,91 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
     // 2. HERO TEXT & CTA BLOCK
     if (el.role === 'hero-text' || el.role === 'cta-block') {
+      if (el.content.displayBand === 'lead') {
+        const leadSize = Math.round(
+          computeAdaptiveFontSize({
+            boxW: el.w,
+            boxH: el.h,
+            text: el.content.title || 'A little story',
+            preferredPx: 98,
+            minPx: 48,
+            maxPx: 112,
+            maxLines: 1,
+          }) * (el.fontScale ?? 1)
+        );
+        return (
+          <div className={`w-full h-full flex flex-col justify-end ${alignClass}`}>
+            <div
+              style={{
+                ...headingStyle,
+                fontSize: `${leadSize}px`,
+                fontWeight:
+                  el.fontWeightOverride === 'bold'
+                    ? 700
+                    : el.fontWeightOverride === 'medium'
+                    ? 500
+                    : 400,
+                letterSpacing:
+                  el.letterSpacingOverride !== undefined
+                    ? `${el.letterSpacingOverride}em`
+                    : '-0.02em',
+                lineHeight: el.lineHeightOverride ?? 1.04,
+              }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
+              {el.content.title}
+            </div>
+          </div>
+        );
+      }
+
+      if (el.content.displayBand === 'ribbon') {
+        const ribbonSize = Math.round(
+          computeAdaptiveFontSize({
+            boxW: Math.max(260, el.w - 160),
+            boxH: el.h * 0.9,
+            text: el.content.title || 'about me',
+            preferredPx: 116,
+            minPx: 52,
+            maxPx: 128,
+            maxLines: 1,
+          }) * (el.fontScale ?? 1)
+        );
+        return (
+          <div
+            className={`w-full h-full flex items-center ${
+              el.align === 'center'
+                ? 'justify-center'
+                : el.align === 'right'
+                ? 'justify-end'
+                : 'justify-start'
+            }`}
+            style={{ padding: '0 32px' }}
+          >
+            <div
+              style={{
+                ...headingStyle,
+                fontSize: `${ribbonSize}px`,
+                fontWeight:
+                  el.fontWeightOverride === 'normal'
+                    ? 400
+                    : el.fontWeightOverride === 'medium'
+                    ? 600
+                    : 800,
+                letterSpacing:
+                  el.letterSpacingOverride !== undefined
+                    ? `${el.letterSpacingOverride}em`
+                    : '-0.03em',
+                lineHeight: el.lineHeightOverride ?? 1.0,
+              }}
+              {...editableProps(el.id, 'title', el.content.title)}
+            >
+              {el.content.title}
+            </div>
+          </div>
+        );
+      }
+
       const titleSize = computeAdaptiveFontSize({
         boxW: el.w,
         boxH: el.h * 0.48,
@@ -1467,10 +1734,101 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       );
     }
 
-    // 6. MEDIA PLACEHOLDER (Architectural / Browser / Device Frame)
-    if (el.role === 'media-placeholder') {
+    // 6. MEDIA PLACEHOLDER (Architectural / Browser / Device / Portrait Cutout Frame)
+    if (el.role === 'media-placeholder' && el.boxMode !== 'shape') {
       const isBrowser = el.content.mediaStyle === 'browser-ui';
       const isDevice = el.content.mediaStyle === 'device-mockup';
+      const isPortraitCutout = el.content.mediaStyle === 'portrait-cutout';
+
+      if (el.content.customImageDataUrl) {
+        const fitMode = el.photoFit || (isPortraitCutout ? 'contain' : 'cover');
+        return (
+          <div className="w-full h-full relative overflow-hidden flex items-end justify-center">
+            <img
+              src={el.content.customImageDataUrl}
+              alt={el.content.mediaLabel || 'Uploaded visual'}
+              className={
+                isPortraitCutout && !el.photoFit
+                  ? 'w-full h-full object-contain object-bottom pointer-events-none select-none'
+                  : fitMode === 'contain'
+                  ? 'w-full h-full object-contain pointer-events-none select-none'
+                  : 'w-full h-full object-cover pointer-events-none select-none'
+              }
+              draggable={false}
+            />
+          </div>
+        );
+      }
+
+      if (isPortraitCutout) {
+        return (
+          <div className="w-full h-full relative overflow-hidden flex flex-col justify-end items-center">
+            <svg
+              className="w-full h-full pointer-events-none"
+              viewBox="0 0 980 976"
+              preserveAspectRatio="xMidYMax meet"
+            >
+              {/* Soft editorial aura behind subject */}
+              <ellipse
+                cx="500"
+                cy="420"
+                rx="320"
+                ry="320"
+                fill={palette.surfaceAlt}
+                opacity="0.48"
+              />
+              {/* Bottom-anchored editorial portrait shoulders silhouette */}
+              <path
+                d="M 110 976 C 122 810 218 712 364 686 C 412 678 446 654 446 614 L 554 614 C 554 654 588 678 636 686 C 782 712 878 810 890 976 Z"
+                fill={palette.accent}
+                opacity="0.16"
+              />
+              <path
+                d="M 110 976 C 122 810 218 712 364 686 C 412 678 446 654 446 614 L 554 614 C 554 654 588 678 636 686 C 782 712 878 810 890 976"
+                fill="none"
+                stroke={palette.accent}
+                strokeWidth="3"
+                strokeDasharray="10 10"
+                opacity="0.45"
+              />
+              {/* Portrait head silhouette */}
+              <ellipse
+                cx="500"
+                cy="392"
+                rx="178"
+                ry="226"
+                fill={palette.accent}
+                opacity="0.14"
+                stroke={palette.accent}
+                strokeWidth="3"
+                strokeDasharray="10 10"
+                strokeOpacity="0.45"
+              />
+              {/* Discreet focal hair/crown arch hint */}
+              <path
+                d="M 304 422 C 296 226 378 124 500 124 C 622 124 704 226 696 422"
+                fill="none"
+                stroke={palette.border}
+                strokeWidth="2"
+                opacity="0.7"
+              />
+            </svg>
+            <div
+              className="absolute bottom-8 right-8 px-4 py-2 rounded-full flex items-center gap-2"
+              style={{
+                backgroundColor: palette.surface,
+                border: `1.5px solid ${palette.border}`,
+                fontFamily: `'IBM Plex Mono', monospace`,
+                fontSize: '15px',
+                color: colors.muted,
+              }}
+            >
+              <span>{el.content.mediaLabel || 'Drop Transparent PNG Cutout'}</span>
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div className="w-full h-full relative overflow-hidden flex flex-col justify-between">
           {/* Subtle architectural diagonal grid SVG background */}
@@ -2570,14 +2928,36 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             left: 0,
           }}
         >
+        {/* Hidden file picker for click-to-upload on any Photo Frame box */}
+        {interactive && (
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              const targetId = pendingPhotoElIdRef.current;
+              if (file && targetId) {
+                applyPhotoFileToElement(targetId, file);
+              }
+              pendingPhotoElIdRef.current = null;
+              e.target.value = '';
+            }}
+          />
+        )}
+
         {/* Slide Elements */}
         {elements.map((el) => {
           const colors = resolveElementColors(el.fillType, palette);
           const isCoupled = coupledIds.includes(el.id);
           const isSwapTarget = swapTargetId === el.id;
           const isGhostDragging = dragGhostOffset?.id === el.id;
+          const isPhotoFrame = isPhotoFrameEl(el);
+          const isFileDropHot = fileDragOverId === el.id;
+          const isPortraitCutout = el.content.mediaStyle === 'portrait-cutout';
           const radius =
-            el.fillType === 'none'
+            el.fillType === 'none' && (!isPhotoFrame || isPortraitCutout)
               ? 0
               : el.cornerRadiusOverride !== undefined
               ? el.cornerRadiusOverride
@@ -2614,13 +2994,39 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 e.stopPropagation();
                 onSelectElement?.(el.id);
               }}
+              onDragOver={(e) => {
+                if (!interactive || !isPhotoFrame) return;
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = 'copy';
+                if (fileDragOverId !== el.id) setFileDragOverId(el.id);
+              }}
+              onDragLeave={(e) => {
+                if (!interactive || !isPhotoFrame) return;
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setFileDragOverId((cur) => (cur === el.id ? null : cur));
+                }
+              }}
+              onDrop={(e) => {
+                if (!interactive || !isPhotoFrame) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setFileDragOverId(null);
+                const file = e.dataTransfer.files?.[0];
+                if (file) {
+                  applyPhotoFileToElement(el.id, file);
+                }
+              }}
               style={{
                 position: 'absolute',
                 left: `${el.x}px`,
                 top: `${el.y}px`,
                 width: `${el.w}px`,
                 height: `${el.h}px`,
-                backgroundColor: colors.bg,
+                backgroundColor:
+                  isPhotoFrame && !isPortraitCutout && el.fillType === 'none'
+                    ? palette.surfaceAlt
+                    : colors.bg,
                 borderRadius: `${radius}px`,
                 border: borderStyle,
                 boxShadow: shadowStyle,
@@ -2630,16 +3036,41 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   ? `translate3d(${dragGhostOffset.dx}px, ${dragGhostOffset.dy}px, 0)`
                   : undefined,
                 opacity: isGhostDragging ? 0.78 : 1,
-                zIndex: isGhostDragging ? 25 : isSwapTarget ? 15 : 1,
-                outline: isSwapTarget
+                zIndex: isGhostDragging ? 25 : isFileDropHot ? 20 : isSwapTarget ? 15 : 1,
+                outline: isFileDropHot
+                  ? `${strokeW * 2}px dashed #2563EB`
+                  : isSwapTarget
                   ? `${strokeW * 1.5}px dashed #2563EB`
                   : isCoupled
                   ? `${strokeW}px dashed #0D9488`
                   : 'none',
-                outlineOffset: isSwapTarget || isCoupled ? '2px' : '0px',
+                outlineOffset: isFileDropHot || isSwapTarget || isCoupled ? '2px' : '0px',
               }}
             >
               {renderElementInner(el)}
+
+              {/* Live Drag-and-Drop Photo Overlay */}
+              {isFileDropHot && (
+                <div
+                  className="absolute inset-0 pointer-events-none flex items-center justify-center"
+                  style={{
+                    backgroundColor: 'rgba(37, 99, 235, 0.22)',
+                    backdropFilter: 'blur(2px)',
+                  }}
+                >
+                  <div
+                    className="px-5 py-2.5 rounded-full font-semibold shadow-lg"
+                    style={{
+                      backgroundColor: '#2563EB',
+                      color: '#FFFFFF',
+                      fontFamily: `'Inter', sans-serif`,
+                      fontSize: '20px',
+                    }}
+                  >
+                    {el.content.customImageDataUrl ? 'Release to Replace Photo' : 'Release to Place Photo'}
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}

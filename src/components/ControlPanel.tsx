@@ -540,6 +540,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               className="w-full h-8.5 px-2.5 text-[12px] bg-subtle border border-border rounded-md text-fg focus:outline-none focus:border-select"
             >
               <option value="auto">Auto Generate</option>
+              <option value="editorial-portrait">Editorial Portrait Ribbon</option>
               <option value="color-block-mosaic">Bold Color-Block Mosaic</option>
               <option value="device-hero">Device Showcase Hero</option>
               <option value="asymmetric-split">Asymmetric Title + Visual</option>

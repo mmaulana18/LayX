@@ -166,7 +166,8 @@ export type CoverTopology =
   | 'editorial-poster'
   | 'gallery-frame'
   | 'color-block-mosaic'
-  | 'device-hero';
+  | 'device-hero'
+  | 'editorial-portrait';
 
 export type ContentTopology =
   | 'auto'
@@ -382,7 +383,11 @@ export interface ElementContent {
   stepDate?: string;
   mediaLabel?: string;
   mediaRatio?: string;
-  mediaStyle?: 'editorial-frame' | 'device-mockup' | 'browser-ui' | 'architectural';
+  mediaStyle?: 'editorial-frame' | 'device-mockup' | 'browser-ui' | 'architectural' | 'portrait-cutout';
+  /** User-uploaded image/cutout PNG data URL for media placeholders */
+  customImageDataUrl?: string;
+  /** Editorial display band treatment for bespoke typographic cover elements */
+  displayBand?: 'ribbon' | 'lead' | 'minimal-tag';
   primitives?: GeometricShapePrimitive[];
   swatches?: { label: string; hex: string; role: string; ratio: string }[];
   brandName?: string;
@@ -438,6 +443,10 @@ export interface LayoutElement {
   textDecorationOverride?: 'none' | 'underline';
   letterSpacingOverride?: number; // em units
   lineHeightOverride?: number;
+  /** Toggle any editorial/bento box between normal content Shape and drag-and-drop Photo Frame */
+  boxMode?: 'shape' | 'photo-frame';
+  /** Image framing fit inside a Photo Frame box */
+  photoFit?: 'cover' | 'contain';
   /** Fields manually edited by user (protected from live Color Specimen sync) */
   editedFields?: (keyof ElementContent)[];
   content: ElementContent;

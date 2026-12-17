@@ -2079,18 +2079,126 @@ export default function App() {
                     </label>
                   </div>
 
-                  {/* Right: Fill + Chart Data shortcut + Dup/Delete + Deselect */}
+                  {/* Right: Shape vs Photo Frame + Photo controls + Fill + Dup/Delete + Deselect */}
                   <div className="flex items-center gap-1 shrink-0">
-                    {selectedElement.role === 'chart-bars' && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveRailTab('charts')}
-                        className="h-7 px-2 rounded bg-select-soft text-select-text text-[11px] font-semibold flex items-center gap-1 mr-1"
-                      >
-                        <BarChart3 className="w-3 h-3" />
-                        <span>Chart Data</span>
-                      </button>
-                    )}
+                    {/* Box Mode: Shape vs Photo Frame (Works on EVERY Editorial & Bento Box) */}
+                    {(() => {
+                      const isPhotoMode =
+                        selectedElement.boxMode === 'photo-frame' ||
+                        (selectedElement.boxMode !== 'shape' &&
+                          selectedElement.role === 'media-placeholder');
+                      return (
+                        <div className="flex items-center gap-1 mr-1">
+                          <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handlePatchElement(selectedElement.id, { boxMode: 'shape' })
+                              }
+                              title="Use box as editable text/shape container"
+                              className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                                !isPhotoMode
+                                  ? 'bg-surface text-fg shadow-xs'
+                                  : 'text-fg-muted hover:text-fg'
+                              }`}
+                            >
+                              <Square className="w-3 h-3" />
+                              <span>Shape</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handlePatchElement(selectedElement.id, { boxMode: 'photo-frame' });
+                                showToast('Box switched to Photo Frame — drag & drop an image onto it');
+                              }}
+                              title="Convert box into drag-and-drop Photo Frame"
+                              className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                                isPhotoMode
+                                  ? 'bg-select text-select-fg shadow-xs'
+                                  : 'text-fg-muted hover:text-fg'
+                              }`}
+                            >
+                              <ImageIcon className="w-3 h-3" />
+                              <span>Photo Frame</span>
+                            </button>
+                          </div>
+
+                          {isPhotoMode && (
+                            <>
+                              <label className="h-7 px-2 rounded bg-select-soft text-select-text text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:opacity-90">
+                                <ImageIcon className="w-3 h-3" />
+                                <span>
+                                  {selectedElement.content.customImageDataUrl ? 'Replace' : 'Upload'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (!file) return;
+                                    const reader = new FileReader();
+                                    reader.onload = () => {
+                                      if (typeof reader.result === 'string') {
+                                        handleUpdateElementContent(selectedElement.id, {
+                                          customImageDataUrl: reader.result,
+                                          mediaLabel: file.name,
+                                        });
+                                        showToast(`Placed photo "${file.name}"`);
+                                      }
+                                    };
+                                    reader.readAsDataURL(file);
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+
+                              {selectedElement.content.customImageDataUrl && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handlePatchElement(selectedElement.id, {
+                                        photoFit:
+                                          selectedElement.photoFit === 'contain' ? 'cover' : 'contain',
+                                      })
+                                    }
+                                    title="Toggle Cover / Fit framing"
+                                    className="h-7 px-2 rounded bg-subtle border border-border text-[11px] font-medium text-fg-muted hover:text-fg"
+                                  >
+                                    {selectedElement.photoFit === 'contain' ? 'Fit' : 'Cover'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateElementContent(selectedElement.id, {
+                                        customImageDataUrl: undefined,
+                                      })
+                                    }
+                                    title="Clear uploaded photo"
+                                    className="h-7 px-1.5 rounded bg-subtle text-fg-muted hover:text-danger text-[11px]"
+                                  >
+                                    Clear
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {selectedElement.role === 'chart-bars' &&
+                      selectedElement.boxMode !== 'photo-frame' && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveRailTab('charts')}
+                          className="h-7 px-2 rounded bg-select-soft text-select-text text-[11px] font-semibold flex items-center gap-1 mr-1"
+                        >
+                          <BarChart3 className="w-3 h-3" />
+                          <span>Chart Data</span>
+                        </button>
+                      )}
 
                     {(
                       [

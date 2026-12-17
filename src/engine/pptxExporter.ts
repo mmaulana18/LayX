@@ -218,6 +218,54 @@ export async function exportSlidesToPptx(
         addNativeContainerShape(pptx, rawSlide, el, slide, colors.bg, toX, toY);
       }
 
+      // 1B. Universal Photo Frame Mode (Editorial / Bento box switched to Photo Frame)
+      if (el.boxMode === 'photo-frame') {
+        const isPortraitCutout = el.content.mediaStyle === 'portrait-cutout';
+        if (el.content.customImageDataUrl && el.content.customImageDataUrl.startsWith('data:image/')) {
+          pptxSlide.addImage({
+            data: el.content.customImageDataUrl,
+            x: toX(el.x),
+            y: toY(el.y),
+            w: toX(el.w),
+            h: toY(el.h),
+            sizing: {
+              type:
+                el.photoFit === 'contain' || (isPortraitCutout && !el.photoFit)
+                  ? 'contain'
+                  : 'cover',
+              w: toX(el.w),
+              h: toY(el.h),
+            },
+          });
+          continue;
+        }
+        if (!isPortraitCutout) {
+          pptxSlide.addShape(pptx.ShapeType.roundRect, {
+            x: toX(el.x + 14),
+            y: toY(el.y + 14),
+            w: toX(Math.max(40, el.w - 28)),
+            h: toY(Math.max(40, el.h - 28)),
+            rectRadius: 0.04,
+            fill: { color: cleanHex(palette.surfaceAlt) },
+            line: { color: cleanHex(palette.border), dashType: 'dash', pt: 1.2 },
+          });
+          pptxSlide.addText('Drop Photo Here', {
+            x: toX(el.x + 20),
+            y: toY(el.y + el.h / 2 - 20),
+            w: toX(Math.max(40, el.w - 40)),
+            h: toY(40),
+            fontFace: dna.headingFont,
+            fontSize: toPt(20),
+            bold: true,
+            color: cleanHex(palette.mutedOnSurface),
+            align: 'center',
+            valign: 'middle',
+            margin: 0,
+          });
+          continue;
+        }
+      }
+
       // 2. Role-specific native editable shapes & text boxes
       if (el.role === 'header') {
         let cursorY = innerY;
@@ -236,6 +284,24 @@ export async function exportSlidesToPptx(
           });
           cursorY += 34;
         }
+        if (el.content.displayBand === 'minimal-tag' && el.content.title) {
+          pptxSlide.addText(el.content.title, {
+            x: toX(el.x),
+            y: toY(el.y),
+            w: toX(el.w),
+            h: toY(el.h),
+            fontFace: dna.bodyFont,
+            fontSize: toPt(30 * (el.fontScale ?? 1)),
+            bold: el.fontWeightOverride === 'bold',
+            italic: el.fontStyleOverride === 'italic',
+            color: cleanHex(colors.text),
+            align: textAlign,
+            valign: 'middle',
+            margin: 0,
+          });
+          continue;
+        }
+
         if (el.content.title) {
           const titlePx = computeAdaptiveFontSize({
             boxW: el.w,
@@ -278,6 +344,24 @@ export async function exportSlidesToPptx(
       }
 
       if (el.role === 'hero-text' || el.role === 'cta-block') {
+        if ((el.content.displayBand === 'lead' || el.content.displayBand === 'ribbon') && el.content.title) {
+          const isRibbon = el.content.displayBand === 'ribbon';
+          pptxSlide.addText(el.content.title, {
+            x: toX(isRibbon ? el.x + 32 : el.x),
+            y: toY(el.y),
+            w: toX(isRibbon ? Math.max(200, el.w - 64) : el.w),
+            h: toY(el.h),
+            fontFace: dna.headingFont,
+            fontSize: toPt((isRibbon ? 112 : 96) * (el.fontScale ?? 1)),
+            bold: isRibbon,
+            color: cleanHex(colors.text),
+            align: textAlign,
+            valign: isRibbon ? 'middle' : 'bottom',
+            margin: 0,
+          });
+          continue;
+        }
+
         let cursorY = innerY;
         if (el.content.eyebrow) {
           pptxSlide.addText(el.content.eyebrow, {
@@ -886,6 +970,53 @@ export async function exportSlidesToPptx(
       }
 
       if (el.role === 'media-placeholder') {
+        if (el.content.customImageDataUrl && el.content.customImageDataUrl.startsWith('data:image/')) {
+          pptxSlide.addImage({
+            data: el.content.customImageDataUrl,
+            x: toX(el.x),
+            y: toY(el.y),
+            w: toX(el.w),
+            h: toY(el.h),
+            sizing: {
+              type: el.content.mediaStyle === 'portrait-cutout' ? 'contain' : 'cover',
+              w: toX(el.w),
+              h: toY(el.h),
+            },
+          });
+          continue;
+        }
+        if (el.content.mediaStyle === 'portrait-cutout') {
+          pptxSlide.addShape(pptx.ShapeType.ellipse, {
+            x: toX(el.x + el.w * 0.32),
+            y: toY(el.y + el.h * 0.18),
+            w: toX(el.w * 0.36),
+            h: toY(el.h * 0.44),
+            fill: { color: cleanHex(palette.accent), transparency: 85 },
+            line: { color: cleanHex(palette.accent), dashType: 'dash', pt: 1.2 },
+          });
+          pptxSlide.addShape(pptx.ShapeType.roundRect, {
+            x: toX(el.x + el.w * 0.14),
+            y: toY(el.y + el.h * 0.68),
+            w: toX(el.w * 0.72),
+            h: toY(el.h * 0.32),
+            rectRadius: 0.4,
+            fill: { color: cleanHex(palette.accent), transparency: 85 },
+            line: { color: cleanHex(palette.accent), dashType: 'dash', pt: 1.2 },
+          });
+          pptxSlide.addText(el.content.mediaLabel || 'Drop Portrait Cutout PNG', {
+            x: toX(el.x + el.w * 0.16),
+            y: toY(el.y + el.h * 0.78),
+            w: toX(el.w * 0.68),
+            h: toY(44),
+            fontFace: dna.bodyFont,
+            fontSize: toPt(18),
+            color: cleanHex(palette.mutedOnSurface),
+            align: 'center',
+            valign: 'middle',
+            margin: 0,
+          });
+          continue;
+        }
         // Native editable dashed inner frame + accent motif + label for Canva drag-and-drop replacement
         const framePad = 24;
         pptxSlide.addShape(pptx.ShapeType.roundRect, {
