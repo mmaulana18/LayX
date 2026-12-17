@@ -24,6 +24,16 @@ import {
   BookOpen,
   ArrowLeftRight,
   CheckCircle2,
+  PlusSquare,
+  FilePlus2,
+  Image as ImageIcon,
+  Square,
+  Table2,
+  Sparkles,
+  Hash,
+  MoveUpRight,
+  PenTool,
+  Shapes,
 } from 'lucide-react';
 import {
   AestheticStyle,
@@ -48,10 +58,13 @@ import {
   LayoutElement,
   LayoutLocks,
   LayoutStructure,
+  PageNumberFormat,
+  PageNumberPosition,
   ProportionSystem,
   QuoteTopology,
   SizeUnit,
   SlideArchetype,
+  SlidePageNumberConfig,
   SurfaceStyle,
   TextDirection,
   TimelineTopology,
@@ -68,15 +81,20 @@ import {
 } from '../engine/googleFontsCatalog';
 import {
   CANVAS_PRESETS,
+  CanvasPresetCategory,
   pxToUnit,
   unitToPx,
 } from '../engine/canvasMetrics';
 import {
+  GENERIC_CHART_CATALOG,
   analyzeCustomSvgChart,
   downloadSampleFigmaChartSvg,
 } from '../engine/svgChartEngine';
+import { FREE_ICON_CATALOG, buildFreeIconSvg } from '../engine/freeElementCatalog';
+import { DEFAULT_PAGE_NUMBER_CONFIG } from '../engine/pageNumberEngine';
 
 export type ControlRailTab =
+  | 'insert'
   | 'size'
   | 'archetype'
   | 'layout'
@@ -104,7 +122,24 @@ interface ControlPanelProps {
   locks: LayoutLocks;
   canOverrideDNA: boolean;
   overrideDNA: boolean;
+  selectedElement: LayoutElement | null;
   activeChartElement: LayoutElement | null;
+  pageNumber?: SlidePageNumberConfig;
+  onUpdatePageNumber: (patch: Partial<SlidePageNumberConfig>) => void;
+  onApplyPageNumberToAll: (hideCovers: boolean) => void;
+  onAddBlankSlide: () => void;
+  onInsertFreeText: () => void;
+  onInsertFreeShape: () => void;
+  onInsertPhotoFrame: () => void;
+  onInsertColorPaletteBox: () => void;
+  onInsertTable: () => void;
+  onInsertIllustration: () => void;
+  onInsertFreeIcon: (iconId: string) => void;
+  onInsertChartKind: (kind: Exclude<ChartKind, 'custom-svg'>) => void;
+  onTriggerUploadPhoto: () => void;
+  onTriggerUploadSvgVector: () => void;
+  onApplyPairingToSelected: (heading: string, body: string) => void;
+  onDetachSelectedText: () => void;
   onAddChartElement: () => void;
   onUpdateElementContent: (elementId: string, patch: Partial<ElementContent>) => void;
   onSelectElement: (id: string | null) => void;
@@ -131,13 +166,14 @@ const RAIL_ITEMS: {
   shortDesc: string;
   Icon: React.FC<{ className?: string }>;
 }[] = [
-  { id: 'size', label: 'Format & Size', shortDesc: 'Ratio, px/cm/mm & RTL', Icon: Maximize2 },
+  { id: 'insert', label: 'Insert', shortDesc: 'Blocks, photos, SVG, charts & icons', Icon: PlusSquare },
+  { id: 'size', label: 'Format & Size', shortDesc: 'Social, deck ratios & page numbers', Icon: Maximize2 },
   { id: 'archetype', label: 'Archetype', shortDesc: 'Slide type & copy', Icon: LayoutTemplate },
   { id: 'layout', label: 'Layout Grid', shortDesc: 'Editorial & Bento', Icon: Grid },
   { id: 'colors', label: 'Colors', shortDesc: '2,048+ 60-30-10 palettes', Icon: Palette },
   { id: 'typography', label: 'Typography', shortDesc: 'All Google Fonts', Icon: Type },
   { id: 'dna', label: 'Visual DNA', shortDesc: 'Style, radius & grid', Icon: Sliders },
-  { id: 'charts', label: 'Data & Charts', shortDesc: 'Charts & Custom SVG', Icon: BarChart3 },
+  { id: 'charts', label: 'Data & Charts', shortDesc: '13 Charts & Custom SVG', Icon: BarChart3 },
 ];
 
 const ARCHETYPES: SlideArchetype[] = [
@@ -184,13 +220,32 @@ const SURFACES: { value: SurfaceStyle; label: string }[] = [
   { value: 'elevated', label: 'Elevated' },
 ];
 
-const CHART_KINDS: { id: ChartKind; label: string }[] = [
+const CHART_KINDS: { id: Exclude<ChartKind, 'custom-svg'>; label: string }[] = [
   { id: 'bar', label: 'Bar' },
   { id: 'horizontal-bar', label: 'H-Bar' },
+  { id: 'grouped-bar', label: 'Grouped' },
+  { id: 'stacked-bar', label: 'Stacked' },
   { id: 'line', label: 'Line' },
   { id: 'area', label: 'Area' },
   { id: 'donut', label: 'Donut' },
+  { id: 'pie', label: 'Pie' },
+  { id: 'scatter', label: 'Scatter' },
+  { id: 'radar', label: 'Radar' },
   { id: 'funnel', label: 'Funnel' },
+  { id: 'waterfall', label: 'Waterfall' },
+  { id: 'radial-gauge', label: 'Gauge' },
+];
+
+const SIZE_CATEGORIES: ('All' | CanvasPresetCategory)[] = [
+  'All',
+  'Presentation',
+  'Instagram',
+  'TikTok & Shorts',
+  'YouTube',
+  'LinkedIn',
+  'X / Twitter',
+  'Facebook',
+  'Print & Poster',
 ];
 
 const FONT_CATEGORIES: { id: 'all' | GoogleFontCategory; label: string }[] = [
@@ -247,7 +302,24 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   locks,
   canOverrideDNA,
   overrideDNA,
+  selectedElement,
   activeChartElement,
+  pageNumber,
+  onUpdatePageNumber,
+  onApplyPageNumberToAll,
+  onAddBlankSlide,
+  onInsertFreeText,
+  onInsertFreeShape,
+  onInsertPhotoFrame,
+  onInsertColorPaletteBox,
+  onInsertTable,
+  onInsertIllustration,
+  onInsertFreeIcon,
+  onInsertChartKind,
+  onTriggerUploadPhoto,
+  onTriggerUploadSvgVector,
+  onApplyPairingToSelected,
+  onDetachSelectedText,
   onAddChartElement,
   onUpdateElementContent,
   onSelectElement,
@@ -270,6 +342,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   // Pointsale-inspired 2-mode rail: Expanded (Icon + Label) vs Collapsed (Icon-only)
   const [railExpanded, setRailExpanded] = useState(true);
 
+  // Insert drawer state
+  const [insertSubTab, setInsertSubTab] = useState<'elements' | 'charts' | 'icons'>('elements');
+  const [iconSearch, setIconSearch] = useState('');
+
+  // Format & Size category filter state
+  const [sizeCategory, setSizeCategory] = useState<'All' | CanvasPresetCategory>('All');
+
   // Typography search & live arbitrary Google Font loader
   const [fontTarget, setFontTarget] = useState<'heading' | 'body'>('heading');
   const [fontSearch, setFontSearch] = useState('');
@@ -285,6 +364,27 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   const svgFileInputRef = useRef<HTMLInputElement>(null);
   const [svgGuideOpen, setSvgGuideOpen] = useState(true);
   const [svgUploadError, setSvgUploadError] = useState<string | null>(null);
+
+  const filteredPresets = useMemo(
+    () =>
+      sizeCategory === 'All'
+        ? CANVAS_PRESETS
+        : CANVAS_PRESETS.filter((p) => p.category === sizeCategory),
+    [sizeCategory]
+  );
+
+  const filteredIcons = useMemo(() => {
+    const q = iconSearch.trim().toLowerCase();
+    if (!q) return FREE_ICON_CATALOG;
+    return FREE_ICON_CATALOG.filter(
+      (ic) => ic.label.toLowerCase().includes(q) || ic.id.toLowerCase().includes(q)
+    );
+  }, [iconSearch]);
+
+  const effectivePageNumber: SlidePageNumberConfig = {
+    ...DEFAULT_PAGE_NUMBER_CONFIG,
+    ...(pageNumber || {}),
+  };
 
   const filteredFonts = useMemo(() => {
     const q = fontSearch.trim().toLowerCase();
@@ -761,18 +861,248 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
           {/* Drawer Content (Strictly ONLY the selected preference category) */}
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {/* TAB 1: FORMAT, CUSTOM SIZE (px/pt/cm/mm) & RTL */}
+            {/* TAB 0: SPACIOUS INSERT SIDEBAR (BLANK CANVAS, UPLOAD, ELEMENTS, 13 CHARTS, ICONS) */}
+            {activeTab === 'insert' && (
+              <>
+                {/* Blank Canvas + Upload Triggers */}
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={onAddBlankSlide}
+                    className="w-full h-9 px-3 rounded-md bg-inverse text-inverse-fg hover:opacity-90 text-[12px] font-medium flex items-center justify-center gap-2 transition-opacity"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5" />
+                    <span>+ Add Blank Canvas Slide</span>
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onTriggerUploadPhoto}
+                      className="h-9 px-2 rounded-md bg-subtle border border-border hover:border-select text-fg text-[11.5px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-fg-muted" />
+                      <span>Photo / PNG</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onTriggerUploadSvgVector}
+                      title="Editable up to 5 colors; locked at 6+ colors"
+                      className="h-9 px-2 rounded-md bg-subtle border border-border hover:border-select text-fg text-[11.5px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <PenTool className="w-3.5 h-3.5 text-fg-muted" />
+                      <span>Vector SVG</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Sub-tabs for spacious asset exploration */}
+                <div className="grid grid-cols-3 gap-1 p-1 bg-subtle rounded-lg border border-border">
+                  {(
+                    [
+                      { id: 'elements', label: 'Elements' },
+                      { id: 'charts', label: 'Charts (13)' },
+                      { id: 'icons', label: 'Icons' },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setInsertSubTab(st.id)}
+                      className={`py-1.5 px-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                        insertSubTab === st.id
+                          ? 'bg-surface text-fg shadow-xs'
+                          : 'text-fg-muted hover:text-fg'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+
+                {insertSubTab === 'elements' && (
+                  <div className="space-y-2.5">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                      Freeform Building Blocks
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={onInsertFreeText}
+                        className="p-2.5 rounded-lg bg-subtle border border-border hover:border-select text-left space-y-1 transition-colors"
+                      >
+                        <Type className="w-4 h-4 text-fg" />
+                        <div className="text-[12px] font-semibold text-fg">Text Box</div>
+                        <div className="text-[10.5px] text-fg-subtle">Headline &amp; copy</div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onInsertFreeShape}
+                        className="p-2.5 rounded-lg bg-subtle border border-border hover:border-select text-left space-y-1 transition-colors"
+                      >
+                        <Square className="w-4 h-4 text-fg" />
+                        <div className="text-[12px] font-semibold text-fg">Shape / Card</div>
+                        <div className="text-[10.5px] text-fg-subtle">Solid or gradient</div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onInsertPhotoFrame}
+                        className="p-2.5 rounded-lg bg-subtle border border-border hover:border-select text-left space-y-1 transition-colors"
+                      >
+                        <ImageIcon className="w-4 h-4 text-fg" />
+                        <div className="text-[12px] font-semibold text-fg">Photo Frame</div>
+                        <div className="text-[10.5px] text-fg-subtle">Drag &amp; drop image</div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onInsertColorPaletteBox}
+                        className="p-2.5 rounded-lg bg-subtle border border-border hover:border-select text-left space-y-1 transition-colors"
+                      >
+                        <Palette className="w-4 h-4 text-fg" />
+                        <div className="text-[12px] font-semibold text-fg">Color Palette</div>
+                        <div className="text-[10.5px] text-fg-subtle">Auto HEX/RGB/CMYK</div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onInsertTable}
+                        className="p-2.5 rounded-lg bg-subtle border border-border hover:border-select text-left space-y-1 transition-colors"
+                      >
+                        <Table2 className="w-4 h-4 text-fg" />
+                        <div className="text-[12px] font-semibold text-fg">Data Table</div>
+                        <div className="text-[10.5px] text-fg-subtle">Editable rows &amp; cols</div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onInsertIllustration}
+                        className="p-2.5 rounded-lg bg-subtle border border-border hover:border-select text-left space-y-1 transition-colors"
+                      >
+                        <Sparkles className="w-4 h-4 text-fg" />
+                        <div className="text-[12px] font-semibold text-fg">Illustration</div>
+                        <div className="text-[10.5px] text-fg-subtle">Vector editorial art</div>
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-fg-subtle leading-relaxed pt-1">
+                      Double-click any photo, SVG, icon, or illustration to crop or auto-trim
+                      whitespace. Right-click objects for arrange, align, and grouping.
+                    </p>
+                  </div>
+                )}
+
+                {insertSubTab === 'charts' && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                        Generic Chart Library
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onChangeActiveTab('charts')}
+                        className="text-[11px] font-medium text-select-text hover:underline"
+                      >
+                        Edit Data →
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {GENERIC_CHART_CATALOG.map((preset) => (
+                        <button
+                          key={preset.kind}
+                          type="button"
+                          onClick={() => onInsertChartKind(preset.kind)}
+                          className="p-2 rounded-md bg-subtle border border-border hover:border-select text-left transition-colors"
+                        >
+                          <div className="text-[11.5px] font-semibold text-fg truncate">
+                            {preset.label}
+                          </div>
+                          <div className="text-[10px] text-fg-subtle truncate">
+                            {preset.shortDesc}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {insertSubTab === 'icons' && (
+                  <div className="space-y-2.5">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-fg-subtle absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={iconSearch}
+                        onChange={(e) => setIconSearch(e.target.value)}
+                        placeholder="Search vector icons..."
+                        className="w-full h-8 pl-8 pr-2.5 text-[12px] bg-subtle border border-border rounded-md text-fg placeholder:text-fg-subtle outline-none focus:border-select"
+                      />
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {filteredIcons.map((ic) => (
+                        <button
+                          key={ic.id}
+                          type="button"
+                          onClick={() => onInsertFreeIcon(ic.id)}
+                          title={`Insert ${ic.label}`}
+                          className="p-2 rounded-md bg-subtle border border-border hover:border-select flex flex-col items-center justify-center gap-1 transition-colors"
+                        >
+                          <div
+                            className="w-6 h-6"
+                            dangerouslySetInnerHTML={{
+                              __html: buildFreeIconSvg(ic.id, dna.palette.textOnBg),
+                            }}
+                          />
+                          <span className="text-[9.5px] text-fg-muted truncate w-full text-center">
+                            {ic.label}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    {filteredIcons.length === 0 && (
+                      <div className="text-[11.5px] text-fg-subtle text-center py-4">
+                        No matching icons. Try uploading a custom SVG vector above.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* TAB 1: FORMAT, SOCIAL MEDIA TEMPLATES, CUSTOM SIZE (px/pt/cm/mm), PAGE NUMBERS & RTL */}
             {activeTab === 'size' && (
               <>
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[12px] font-semibold text-fg">Canvas Ratio Presets</span>
+                    <span className="text-[12px] font-semibold text-fg">
+                      Deck &amp; Social Media Sizes
+                    </span>
                     <span className="font-studio-mono text-[11px] text-fg-subtle">
                       {dimensions.ratioLabel || '16:9'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {CANVAS_PRESETS.map((preset) => {
+
+                  {/* Platform Category Filter */}
+                  <div className="flex flex-wrap gap-1">
+                    {SIZE_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSizeCategory(cat)}
+                        className={`px-2 py-0.5 text-[10.5px] font-medium rounded transition-colors ${
+                          sizeCategory === cat
+                            ? 'bg-inverse text-inverse-fg'
+                            : 'bg-subtle text-fg-muted hover:text-fg'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 max-h-[230px] overflow-y-auto pr-0.5">
+                    {filteredPresets.map((preset) => {
                       const active =
                         dimensions.width === preset.widthPx && dimensions.height === preset.heightPx;
                       return (
@@ -796,13 +1126,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                               : 'bg-subtle border-border text-fg hover:border-border-strong'
                           }`}
                         >
-                          <div className="text-[11.5px] font-semibold truncate">{preset.label}</div>
+                          <div className="text-[11px] font-semibold truncate">{preset.label}</div>
                           <div
-                            className={`font-studio-mono text-[10px] ${
+                            className={`font-studio-mono text-[9.5px] ${
                               active ? 'opacity-75' : 'text-fg-subtle'
                             }`}
                           >
-                            {preset.widthPx} × {preset.heightPx} px
+                            {preset.widthPx}×{preset.heightPx} · {preset.ratioLabel}
                           </div>
                         </button>
                       );
@@ -862,10 +1192,135 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   >
                     Apply Custom Dimensions
                   </button>
-                  <p className="text-[11px] text-fg-subtle leading-relaxed">
-                    Elements rescale proportionally across the canvas and sync to Figma SVG, PNG,
-                    PDF, and PPTX exports.
-                  </p>
+                </div>
+
+                {/* FLEXIBLE PAGE NUMBERS */}
+                <div className="pt-3 border-t border-border space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-semibold text-fg flex items-center gap-1.5">
+                      <Hash className="w-3.5 h-3.5 text-fg-muted" />
+                      <span>Page Numbers</span>
+                    </span>
+                    <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-medium text-fg">
+                      <input
+                        type="checkbox"
+                        checked={effectivePageNumber.enabled}
+                        onChange={(e) => onUpdatePageNumber({ enabled: e.target.checked })}
+                        className="w-3.5 h-3.5 accent-select cursor-pointer"
+                      />
+                      <span>Show on Slide</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="space-y-1">
+                      <span className="block text-[11px] text-fg-muted">Numbering Style</span>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            { id: 'arabic', label: '1, 2, 3' },
+                            { id: 'arabic-padded', label: '01, 02' },
+                            { id: 'roman-lower', label: 'i, ii, iii' },
+                            { id: 'roman-upper', label: 'I, II, III' },
+                          ] as { id: PageNumberFormat; label: string }[]
+                        ).map((fmt) => (
+                          <button
+                            key={fmt.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdatePageNumber({ enabled: true, format: fmt.id })
+                            }
+                            className={`h-7 font-studio-mono text-[10.5px] rounded border transition-colors ${
+                              effectivePageNumber.format === fmt.id
+                                ? 'bg-inverse text-inverse-fg border-inverse'
+                                : 'bg-subtle border-border text-fg-muted hover:text-fg'
+                            }`}
+                          >
+                            {fmt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-1">
+                        <span className="text-[11px] text-fg-muted">Position</span>
+                        <select
+                          value={effectivePageNumber.position}
+                          onChange={(e) =>
+                            onUpdatePageNumber({
+                              position: e.target.value as PageNumberPosition,
+                            })
+                          }
+                          className="w-full h-7.5 px-2 text-[11.5px] bg-subtle border border-border rounded text-fg outline-none focus:border-select"
+                        >
+                          <option value="bottom-right">Bottom Right</option>
+                          <option value="bottom-center">Bottom Center</option>
+                          <option value="bottom-left">Bottom Left</option>
+                          <option value="top-right">Top Right</option>
+                          <option value="top-left">Top Left</option>
+                        </select>
+                      </label>
+
+                      <label className="space-y-1">
+                        <span className="text-[11px] text-fg-muted">Restart At (Optional)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          placeholder="Auto"
+                          value={effectivePageNumber.restartAt ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            onUpdatePageNumber({
+                              restartAt: raw === '' ? undefined : Math.max(1, Number(raw) || 1),
+                            });
+                          }}
+                          className="w-full h-7.5 px-2 font-studio-mono text-[11.5px] bg-subtle border border-border rounded text-fg outline-none focus:border-select"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 items-center">
+                      <input
+                        type="text"
+                        value={effectivePageNumber.prefix || ''}
+                        onChange={(e) => onUpdatePageNumber({ prefix: e.target.value })}
+                        placeholder="Prefix (e.g. Page )"
+                        className="h-7.5 px-2 text-[11px] bg-subtle border border-border rounded text-fg outline-none focus:border-select"
+                      />
+                      <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-fg-muted">
+                        <input
+                          type="checkbox"
+                          checked={!!effectivePageNumber.showTotal}
+                          onChange={(e) => onUpdatePageNumber({ showTotal: e.target.checked })}
+                          className="w-3.5 h-3.5 accent-select cursor-pointer"
+                        />
+                        <span>Show Total (1 / 8)</span>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onApplyPageNumberToAll(true)}
+                        className="h-7.5 px-2 rounded bg-subtle border border-border hover:border-fg text-[10.5px] font-medium text-fg transition-colors"
+                      >
+                        All (Hide Covers)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onApplyPageNumberToAll(false)}
+                        className="h-7.5 px-2 rounded bg-subtle border border-border hover:border-fg text-[10.5px] font-medium text-fg transition-colors"
+                      >
+                        Apply to All Slides
+                      </button>
+                    </div>
+                    <p className="text-[10.5px] text-fg-subtle leading-relaxed">
+                      Tip: Set Intro slides to Roman (<code className="font-studio-mono">i, ii</code>)
+                      and Main slides to Arabic (<code className="font-studio-mono">1, 2, 3</code>).
+                      Numbering restarts automatically when format switches.
+                    </p>
+                  </div>
                 </div>
 
                 {/* Writing Direction: LTR / RTL */}
@@ -1381,11 +1836,24 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   </button>
                 </div>
 
-                {/* Curated Pairings */}
-                <div className="space-y-1">
-                  <label className="block text-[11.5px] font-medium text-fg-muted">
-                    Quick Pairing
-                  </label>
+                {/* Curated Pairings (Deck-wide or Transfer to Selected Bento/Editorial Element) */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-[11.5px] font-medium text-fg-muted">
+                      Bento &amp; Editorial Font Pairings
+                    </label>
+                    {selectedElement && (
+                      <button
+                        type="button"
+                        onClick={onDetachSelectedText}
+                        title="Detach text from selected box into a freeform movable text layer"
+                        className="flex items-center gap-1 text-[10.5px] font-medium text-select-text hover:underline"
+                      >
+                        <MoveUpRight className="w-3 h-3" />
+                        <span>Detach Text</span>
+                      </button>
+                    )}
+                  </div>
                   <select
                     value={activePairingId}
                     onChange={(e) => {
@@ -1409,6 +1877,17 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       </option>
                     )}
                   </select>
+
+                  {selectedElement && (
+                    <button
+                      type="button"
+                      onClick={() => onApplyPairingToSelected(dna.headingFont, dna.bodyFont)}
+                      className="w-full h-7.5 px-2.5 rounded-md bg-subtle border border-border hover:border-select text-[11px] font-medium text-fg flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Shapes className="w-3 h-3 text-fg-muted" />
+                      <span>Apply Pairing to Selected Object Only</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Target Slot Toggle: Heading vs Body */}

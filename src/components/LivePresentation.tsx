@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { GeneratedSlide } from '../types/layout';
 import { SlideCanvas } from './SlideCanvas';
+import { computeDeckPageNumbers } from '../engine/pageNumberEngine';
 
 interface LivePresentationProps {
   slides: GeneratedSlide[];
@@ -36,6 +37,7 @@ export const LivePresentation: React.FC<LivePresentationProps> = ({
 
   const currentSlide = slides[currentIndex] || slides[0];
   const progressPct = slides.length > 0 ? ((currentIndex + 1) / slides.length) * 100 : 100;
+  const deckPageNumbers = computeDeckPageNumbers(slides);
 
   const bumpHud = useCallback(() => {
     setHudVisible(true);
@@ -177,6 +179,7 @@ export const LivePresentation: React.FC<LivePresentationProps> = ({
               interactive={false}
               fitContainer={true}
               frameless={true}
+              pageNumberText={deckPageNumbers[currentSlide.id] || null}
             />
           )}
         </div>
@@ -220,7 +223,12 @@ export const LivePresentation: React.FC<LivePresentationProps> = ({
                     }`}
                   >
                     <div className="w-full aspect-video overflow-hidden">
-                      <SlideCanvas slide={s} interactive={false} fitContainer={false} />
+                      <SlideCanvas
+                        slide={s}
+                        interactive={false}
+                        fitContainer={false}
+                        pageNumberText={deckPageNumbers[s.id] || null}
+                      />
                     </div>
                     <div className="px-3 py-2 flex items-center justify-between text-[12px] text-white/80">
                       <span className="truncate font-medium">{s.name}</span>

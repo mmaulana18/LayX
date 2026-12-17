@@ -59,10 +59,17 @@ export interface CanvasDimensions {
 export type ChartKind =
   | 'bar'
   | 'horizontal-bar'
+  | 'grouped-bar'
+  | 'stacked-bar'
   | 'line'
   | 'area'
   | 'donut'
+  | 'pie'
+  | 'scatter'
+  | 'radar'
   | 'funnel'
+  | 'waterfall'
+  | 'radial-gauge'
   | 'custom-svg';
 
 export interface CustomSvgChartSpec {
@@ -372,6 +379,65 @@ export interface AssetCropRect {
   left: number;
 }
 
+export type ColorPaletteLayoutStyle =
+  | 'columns'
+  | 'rows'
+  | 'grid'
+  | 'circles'
+  | 'pills'
+  | 'hero-accent';
+
+export interface ColorPaletteConfig {
+  /** 1..8 customizable hex colors */
+  colors: string[];
+  layout: ColorPaletteLayoutStyle;
+  showHex: boolean;
+  showRgb: boolean;
+  showCmyk: boolean;
+  showNames?: boolean;
+  swatchGap: number;
+  swatchRadius: number;
+}
+
+export type GradientKind = 'linear' | 'radial' | 'mesh';
+
+export interface GradientStop {
+  color: string;
+  /** 0..100 percentage */
+  pos: number;
+}
+
+export interface GradientFillConfig {
+  kind: GradientKind;
+  /** Linear gradient angle in degrees (0..360) */
+  angle: number;
+  stops: GradientStop[];
+}
+
+export interface TableStyleConfig {
+  headerVariant: 'accent' | 'tinted' | 'minimal';
+  striped: boolean;
+  bordered: boolean;
+}
+
+export type PageNumberFormat = 'arabic' | 'arabic-padded' | 'roman-lower' | 'roman-upper';
+export type PageNumberPosition =
+  | 'bottom-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'top-right'
+  | 'top-left';
+
+export interface SlidePageNumberConfig {
+  enabled: boolean;
+  format: PageNumberFormat;
+  /** Optional restart value (e.g. 1) to begin a new numbering section on this slide */
+  restartAt?: number;
+  position: PageNumberPosition;
+  prefix?: string;
+  showTotal?: boolean;
+}
+
 export interface CustomSvgVectorAsset {
   name: string;
   /** Sanitized, normalized raw SVG markup */
@@ -495,10 +561,18 @@ export interface LayoutElement {
   textDecorationOverride?: 'none' | 'underline';
   letterSpacingOverride?: number; // em units
   lineHeightOverride?: number;
-  /** Toggle any editorial/bento box between normal content Shape and drag-and-drop Photo Frame */
-  boxMode?: 'shape' | 'photo-frame';
+  /** Toggle any editorial/bento box between normal content Shape, Photo Frame, or Brand Color Palette */
+  boxMode?: 'shape' | 'photo-frame' | 'color-palette';
   /** Image framing fit inside a Photo Frame box */
   photoFit?: 'cover' | 'contain';
+  /** Brand guideline Color Palette widget configuration when boxMode === 'color-palette' */
+  paletteBox?: ColorPaletteConfig;
+  /** Optional gradient surface fill (Linear, Radial, or Mesh) */
+  gradient?: GradientFillConfig;
+  /** Optional custom table visual style when role === 'comparison-table' */
+  tableStyle?: TableStyleConfig;
+  /** Optional shared group identifier for grouped multi-element selection */
+  groupId?: string;
   /** Fields manually edited by user (protected from live Color Specimen sync) */
   editedFields?: (keyof ElementContent)[];
   /** Non-destructive edge crop insets (0..1) for SVG vectors, icons, photos/PNGs, and illustrations */
@@ -540,6 +614,8 @@ export interface GeneratedSlide {
   dimensions?: CanvasDimensions;
   /** Reading & layout direction (LTR or RTL for Arabic/Hebrew/Persian) */
   direction?: TextDirection;
+  /** Flexible per-slide page numbering (hide on cover, Roman for intro, Arabic for main content) */
+  pageNumber?: SlidePageNumberConfig;
   dna: VisualDNA;
   elements: LayoutElement[];
   guides: GuideOverlayData;

@@ -33,6 +33,7 @@ interface DeckFilmstripProps {
     structure: LayoutStructure;
     bentoCount?: number;
   }) => void;
+  onAddBlankSlide?: () => void;
   onDuplicateSlide: (id: string) => void;
   onDeleteSlide: (id: string) => void;
   onMoveSlide: (id: string, direction: -1 | 1) => void;
@@ -67,6 +68,7 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
   onChangeMode,
   onSelectSlide,
   onAddSlide,
+  onAddBlankSlide,
   onDuplicateSlide,
   onDeleteSlide,
   onMoveSlide,
@@ -248,19 +250,38 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
           );
         })}
 
+        {/* + Add Blank Slide Quick Trigger */}
+        {onAddBlankSlide && (
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={onAddBlankSlide}
+              title="Add an empty Blank Canvas slide"
+              className={`rounded-md border border-dashed border-border-strong hover:border-select hover:bg-subtle flex flex-col items-center justify-center gap-1 text-fg-muted hover:text-fg transition-colors ${
+                isCompact ? 'w-[76px] h-full min-h-[58px]' : 'w-[120px] h-full min-h-[112px]'
+              }`}
+            >
+              <Plus className="w-4 h-4" />
+              <span className={isCompact ? 'text-[10.5px] font-medium' : 'text-[12px] font-medium'}>
+                Blank
+              </span>
+            </button>
+          </div>
+        )}
+
         {/* + Add Slide Trigger */}
         <div className="relative shrink-0">
           <button
             type="button"
             onClick={() => setAddOpen((prev) => !prev)}
-            title="Add new slide"
+            title="Add new template slide"
             className={`rounded-md border border-dashed border-border-strong hover:border-fg hover:bg-subtle flex flex-col items-center justify-center gap-1 text-fg-muted hover:text-fg transition-colors ${
               isCompact ? 'w-[76px] h-full min-h-[58px]' : 'w-[136px] h-full min-h-[112px]'
             }`}
           >
             <Plus className="w-4 h-4" />
             <span className={isCompact ? 'text-[10.5px] font-medium' : 'text-[12px] font-medium'}>
-              {isCompact ? 'Add' : 'Add Slide'}
+              {isCompact ? 'Template' : 'Add Slide'}
             </span>
           </button>
         </div>
@@ -280,6 +301,19 @@ export const DeckFilmstrip: React.FC<DeckFilmstripProps> = ({
               </div>
               <span className="text-[11px] text-fg-subtle">Inherits current Visual DNA</span>
             </div>
+            {onAddBlankSlide && (
+              <button
+                type="button"
+                onClick={() => {
+                  onAddBlankSlide();
+                  setAddOpen(false);
+                }}
+                className="w-full mb-2.5 flex items-center justify-between px-3 py-2 rounded-md bg-inverse text-inverse-fg hover:opacity-90 text-left transition-opacity"
+              >
+                <span className="text-[12px] font-semibold">Blank Canvas Slide</span>
+                <span className="font-studio-mono text-[10.5px] opacity-80">Empty · Free Design</span>
+              </button>
+            )}
             <div className="grid grid-cols-2 gap-1.5">
               {QUICK_ADD_PRESETS.map((preset) => (
                 <button

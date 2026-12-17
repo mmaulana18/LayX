@@ -50,25 +50,48 @@ import {
   Shapes,
   ArrowUp,
   ArrowDown,
+  ArrowUpToLine,
+  ArrowDownToLine,
   Crop,
   Scissors,
+  Palette,
+  Table2,
+  Group,
+  Ungroup,
+  AlignStartVertical,
+  AlignCenterVertical,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignCenterHorizontal,
+  AlignEndHorizontal,
+  AlignHorizontalSpaceAround,
+  AlignVerticalSpaceAround,
+  MoveUpRight,
+  Blend,
+  FilePlus2,
 } from 'lucide-react';
 import {
   AestheticStyle,
   BentoHeaderPlacement,
   CanvasDimensions,
   CanvasMode,
+  ChartKind,
+  ColorPaletteLayoutStyle,
   ContextSpec,
   CustomSvgVectorAsset,
   ElementContent,
   ElementFillType,
   FocalPreference,
   GeneratedSlide,
+  GradientFillConfig,
+  GradientKind,
   LayoutElement,
   LayoutLocks,
   LayoutStructure,
   ProportionSystem,
   SlideArchetype,
+  SlidePageNumberConfig,
+  TableStyleConfig,
   TextCaseMode,
   TextDirection,
   VisualDNA,
@@ -82,7 +105,7 @@ import {
 import { CURATED_FONT_PAIRINGS } from './engine/typographyEngine';
 import { GOOGLE_FONTS_CATALOG, loadAnyGoogleFont } from './engine/googleFontsCatalog';
 import { removeImageBackground } from './engine/bgRemovalEngine';
-import { FREE_ICON_CATALOG, buildFreeIconSvg } from './engine/freeElementCatalog';
+import { FREE_ICON_CATALOG } from './engine/freeElementCatalog';
 import { MAX_EDITABLE_SVG_COLORS, parseUploadedSvgVector } from './engine/customSvgVectorEngine';
 import {
   autoTrimImageElementCrop,
@@ -91,6 +114,16 @@ import {
   isCroppableElement,
   restoreSvgOriginalViewBox,
 } from './engine/assetCropEngine';
+import {
+  CURATED_PALETTE_BOX_PRESETS,
+  createDefaultPaletteBoxConfig,
+} from './engine/colorPaletteBoxEngine';
+import { GRADIENT_PRESETS, createDefaultGradient } from './engine/gradientEngine';
+import {
+  DEFAULT_PAGE_NUMBER_CONFIG,
+  computeDeckPageNumbers,
+} from './engine/pageNumberEngine';
+import { GENERIC_CHART_CATALOG } from './engine/svgChartEngine';
 import { buildIllustrationPrimitives } from './engine/contentBank';
 import { resolveElementSurfaceHex } from './engine/colorSpecimenEngine';
 import {
@@ -275,18 +308,28 @@ export default function App() {
   const [viewMode, setViewMode] = useState<'canvas' | 'explore'>('canvas');
   const [exploreWorldStyles, setExploreWorldStyles] = useState(true);
   const [exploreCards, setExploreCards] = useState<ExploreWallCard[]>([]);
-  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [selectedElementIds, setSelectedElementIds] = useState<string[]>([]);
+  const selectedElementId =
+    selectedElementIds.length > 0 ? selectedElementIds[selectedElementIds.length - 1] : null;
+  const setSelectedElementId = useCallback((id: string | null) => {
+    setSelectedElementIds(id ? [id] : []);
+  }, []);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    elementId: string | null;
+  } | null>(null);
   const [activeRailTab, setActiveRailTab] = useState<ControlRailTab | null>(null);
   const [filmstripMode, setFilmstripMode] = useState<FilmstripMode>('compact');
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [insertMenuOpen, setInsertMenuOpen] = useState(false);
   const [isRemovingBg, setIsRemovingBg] = useState(false);
   const [croppingElementId, setCroppingElementId] = useState<string | null>(null);
   const [isTrimmingAsset, setIsTrimmingAsset] = useState(false);
   const [exportState, setExportState] = useState<'idle' | 'exporting' | 'done'>('idle');
   const [exportToast, setExportToast] = useState<string | null>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
-  const insertMenuRef = useRef<HTMLDivElement>(null);
+  const sidebarPhotoInputRef = useRef<HTMLInputElement>(null);
+  const sidebarSvgInputRef = useRef<HTMLInputElement>(null);
 
   const elementFontChoices = useMemo(() => {
     const names = new Set<string>();
@@ -297,6 +340,8 @@ export default function App() {
     });
     return Array.from(names).sort();
   }, []);
+
+  const deckPageNumbers = useMemo(() => computeDeckPageNumbers(slides), [slides]);
 
   const activeSlide = useMemo(
     () => slides.find((s) => s.id === activeSlideId) || slides[0],
@@ -331,17 +376,20 @@ export default function App() {
     }
   }, [appearance]);
 
-  // Close Insert popover on outside click
+  // Close canvas right-click context menu on outside click or Escape
   useEffect(() => {
-    if (!insertMenuOpen) return;
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (insertMenuRef.current && !insertMenuRef.current.contains(e.target as Node)) {
-        setInsertMenuOpen(false);
-      }
+    if (!contextMenu) return;
+    const handleDismiss = () => setContextMenu(null);
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
     };
-    window.addEventListener('mousedown', handleOutsideClick);
-    return () => window.removeEventListener('mousedown', handleOutsideClick);
-  }, [insertMenuOpen]);
+    window.addEventListener('mousedown', handleDismiss);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('mousedown', handleDismiss);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [contextMenu]);
 
   // Persist deck, DNA, and recent anti-repeat signatures to localStorage
   useEffect(() => {
@@ -805,7 +853,9 @@ export default function App() {
           return {
             ...s,
             elements: s.elements.map((el) =>
-              el.id === elementId ? { ...el, fillType, customBgHex: undefined } : el
+              el.id === elementId
+                ? { ...el, fillType, customBgHex: undefined, gradient: undefined }
+                : el
             ),
           };
         })
@@ -827,6 +877,7 @@ export default function App() {
                 ? {
                     ...el,
                     customBgHex: upper,
+                    gradient: undefined,
                     fillType: el.fillType === 'none' ? 'surface' : el.fillType,
                   }
                 : el
@@ -1154,7 +1205,6 @@ export default function App() {
         )
       );
       setSelectedElementId(newEl.id);
-      setInsertMenuOpen(false);
       if (kind === 'svg' && opts?.svgAsset) {
         const asset = opts.svgAsset;
         if (asset.colorEditable) {
@@ -1416,7 +1466,6 @@ export default function App() {
 
   const handleDeleteElement = useCallback(
     (elementId: string) => {
-      if (activeSlide.elements.length <= 1) return;
       pushHistory();
       setSlides((prev) =>
         prev.map((s) =>
@@ -1425,9 +1474,574 @@ export default function App() {
             : s
         )
       );
-      setSelectedElementId(null);
+      setSelectedElementIds((prev) => prev.filter((id) => id !== elementId));
     },
-    [activeSlide.elements.length, activeSlide.id, pushHistory]
+    [activeSlide.id, pushHistory]
+  );
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedElementIds.length === 0) return;
+    const idSet = new Set(selectedElementIds);
+    pushHistory();
+    setSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id
+          ? { ...s, elements: s.elements.filter((el) => !idSet.has(el.id)) }
+          : s
+      )
+    );
+    setSelectedElementIds([]);
+  }, [activeSlide.id, pushHistory, selectedElementIds]);
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (selectedElementIds.length === 0) return;
+    const idSet = new Set(selectedElementIds);
+    const targets = activeSlide.elements.filter((el) => idSet.has(el.id));
+    if (targets.length === 0) return;
+    pushHistory();
+    const dims = getSlideDimensions(activeSlide.dimensions);
+    const newGroupMap = new Map<string, string>();
+    const copies: LayoutElement[] = targets.map((target, idx) => {
+      let nextGroupId: string | undefined = undefined;
+      if (target.groupId) {
+        if (!newGroupMap.has(target.groupId)) {
+          newGroupMap.set(target.groupId, `grp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`);
+        }
+        nextGroupId = newGroupMap.get(target.groupId);
+      }
+      return {
+        ...structuredClone(target),
+        id: `el-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        groupId: nextGroupId,
+        freeform: true,
+        x: Math.round(clamp(target.x + 32, 0, Math.max(0, dims.width - target.w))),
+        y: Math.round(clamp(target.y + 32, 0, Math.max(0, dims.height - target.h))),
+      };
+    });
+    setSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id ? { ...s, elements: [...s.elements, ...copies] } : s
+      )
+    );
+    setSelectedElementIds(copies.map((c) => c.id));
+  }, [activeSlide.dimensions, activeSlide.elements, activeSlide.id, pushHistory, selectedElementIds]);
+
+  const handleArrangeElements = useCallback(
+    (action: 'front' | 'forward' | 'backward' | 'back', explicitIds?: string[]) => {
+      const targetIds = explicitIds && explicitIds.length > 0 ? explicitIds : selectedElementIds;
+      if (targetIds.length === 0) return;
+      const idSet = new Set(targetIds);
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          const zVals = s.elements.map((el) => el.zIndex ?? (el.freeform ? 8 : 1));
+          const maxZ = Math.max(1, ...zVals);
+          const minZ = Math.min(1, ...zVals);
+          const nextElements = s.elements.map((el) => {
+            if (!idSet.has(el.id)) return el;
+            const cur = el.zIndex ?? (el.freeform ? 8 : 1);
+            if (action === 'front') return { ...el, zIndex: maxZ + 2 };
+            if (action === 'forward') return { ...el, zIndex: cur + 1 };
+            if (action === 'backward') return { ...el, zIndex: Math.max(0, cur - 1) };
+            return { ...el, zIndex: Math.max(0, minZ - 1) };
+          });
+          // Re-normalize zIndex to clean positive integers while keeping relative order
+          const sorted = [...nextElements].sort(
+            (a, b) => (a.zIndex ?? (a.freeform ? 8 : 1)) - (b.zIndex ?? (b.freeform ? 8 : 1))
+          );
+          const zById = new Map<string, number>();
+          sorted.forEach((item, idx) => zById.set(item.id, idx + 1));
+          return {
+            ...s,
+            elements: nextElements.map((el) => ({ ...el, zIndex: zById.get(el.id) ?? 1 })),
+          };
+        })
+      );
+    },
+    [activeSlide.id, pushHistory, selectedElementIds]
+  );
+
+  const handleAlignElements = useCallback(
+    (
+      align:
+        | 'left'
+        | 'center-h'
+        | 'right'
+        | 'top'
+        | 'center-v'
+        | 'bottom'
+        | 'distribute-h'
+        | 'distribute-v',
+      explicitIds?: string[]
+    ) => {
+      const targetIds = explicitIds && explicitIds.length > 0 ? explicitIds : selectedElementIds;
+      if (targetIds.length === 0) return;
+      const idSet = new Set(targetIds);
+      const targets = activeSlide.elements.filter((el) => idSet.has(el.id));
+      if (targets.length === 0) return;
+      const dims = getSlideDimensions(activeSlide.dimensions);
+      pushHistory();
+
+      // Single object aligns to Canvas bounds; 2+ objects align to Selection bounding box
+      const refLeft = targets.length === 1 ? 0 : Math.min(...targets.map((e) => e.x));
+      const refTop = targets.length === 1 ? 0 : Math.min(...targets.map((e) => e.y));
+      const refRight = targets.length === 1 ? dims.width : Math.max(...targets.map((e) => e.x + e.w));
+      const refBottom = targets.length === 1 ? dims.height : Math.max(...targets.map((e) => e.y + e.h));
+      const refCenterX = (refLeft + refRight) / 2;
+      const refCenterY = (refTop + refBottom) / 2;
+
+      const nextPosById = new Map<string, { x: number; y: number }>();
+
+      if (align === 'distribute-h' && targets.length >= 3) {
+        const sorted = [...targets].sort((a, b) => a.x - b.x);
+        const totalW = sorted.reduce((sum, e) => sum + e.w, 0);
+        const span = sorted[sorted.length - 1].x + sorted[sorted.length - 1].w - sorted[0].x;
+        const gap = (span - totalW) / (sorted.length - 1);
+        let cursor = sorted[0].x;
+        sorted.forEach((e) => {
+          nextPosById.set(e.id, { x: Math.round(cursor), y: e.y });
+          cursor += e.w + gap;
+        });
+      } else if (align === 'distribute-v' && targets.length >= 3) {
+        const sorted = [...targets].sort((a, b) => a.y - b.y);
+        const totalH = sorted.reduce((sum, e) => sum + e.h, 0);
+        const span = sorted[sorted.length - 1].y + sorted[sorted.length - 1].h - sorted[0].y;
+        const gap = (span - totalH) / (sorted.length - 1);
+        let cursor = sorted[0].y;
+        sorted.forEach((e) => {
+          nextPosById.set(e.id, { x: e.x, y: Math.round(cursor) });
+          cursor += e.h + gap;
+        });
+      } else {
+        targets.forEach((e) => {
+          let x = e.x;
+          let y = e.y;
+          if (align === 'left') x = Math.round(refLeft);
+          else if (align === 'center-h') x = Math.round(refCenterX - e.w / 2);
+          else if (align === 'right') x = Math.round(refRight - e.w);
+          else if (align === 'top') y = Math.round(refTop);
+          else if (align === 'center-v') y = Math.round(refCenterY - e.h / 2);
+          else if (align === 'bottom') y = Math.round(refBottom - e.h);
+          nextPosById.set(e.id, { x, y });
+        });
+      }
+
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          return {
+            ...s,
+            elements: s.elements.map((el) => {
+              const pos = nextPosById.get(el.id);
+              return pos ? { ...el, freeform: true, x: pos.x, y: pos.y } : el;
+            }),
+          };
+        })
+      );
+    },
+    [activeSlide.dimensions, activeSlide.elements, activeSlide.id, pushHistory, selectedElementIds]
+  );
+
+  const handleGroupSelected = useCallback(() => {
+    if (selectedElementIds.length < 2) return;
+    const idSet = new Set(selectedElementIds);
+    const gid = `grp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    pushHistory();
+    setSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id
+          ? {
+              ...s,
+              elements: s.elements.map((el) =>
+                idSet.has(el.id) ? { ...el, groupId: gid, freeform: true } : el
+              ),
+            }
+          : s
+      )
+    );
+    showToast(`Grouped ${selectedElementIds.length} objects`);
+  }, [activeSlide.id, pushHistory, selectedElementIds, showToast]);
+
+  const handleUngroupSelected = useCallback(() => {
+    if (selectedElementIds.length === 0) return;
+    const idSet = new Set(selectedElementIds);
+    pushHistory();
+    setSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id
+          ? {
+              ...s,
+              elements: s.elements.map((el) =>
+                idSet.has(el.id) ? { ...el, groupId: undefined } : el
+              ),
+            }
+          : s
+      )
+    );
+    showToast('Ungrouped selection');
+  }, [activeSlide.id, pushHistory, selectedElementIds, showToast]);
+
+  const handleAddBlankSlide = useCallback(() => {
+    pushHistory();
+    const dims = getSlideDimensions(activeSlide.dimensions);
+    const blankSlide: GeneratedSlide = {
+      id: `slide-blank-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name: 'Blank Canvas',
+      canvasMode: 'presentation',
+      archetype: 'content',
+      structure: 'editorial',
+      proportionSystem: '12-col',
+      bentoCount: 4,
+      bentoHeader: 'none',
+      focalPreference: 'typography',
+      contextSpec: createDefaultContextSpec(),
+      dna: structuredClone(deckDNA),
+      overrideDNA: false,
+      dimensions: structuredClone(dims),
+      direction: activeSlide.direction || 'ltr',
+      specimenMode: false,
+      pageNumber: activeSlide.pageNumber ? { ...activeSlide.pageNumber } : undefined,
+      elements: [],
+      guides: {
+        proportionSystem: '12-col',
+        margin: deckDNA.margin,
+        gutter: deckDNA.gutter,
+        focalPoint: {
+          x: Math.round(dims.width / 2),
+          y: Math.round(dims.height / 2),
+          label: 'Blank Canvas',
+        },
+        lines: [],
+        quadrantWeights: [0, 0, 0, 0],
+      },
+      signature: `blank-${Date.now()}`,
+      variantLabel: 'Blank Canvas',
+      createdAt: Date.now(),
+    };
+    setSlides((prev) => [...prev, blankSlide]);
+    setActiveSlideId(blankSlide.id);
+    setSelectedElementIds([]);
+    setViewMode('canvas');
+    setActiveRailTab('insert');
+    showToast('Added Blank Canvas slide — insert any element freely');
+  }, [activeSlide.dimensions, activeSlide.direction, activeSlide.pageNumber, deckDNA, pushHistory, showToast]);
+
+  const handleInsertTableElement = useCallback(() => {
+    pushHistory();
+    const dims = getSlideDimensions(activeSlide.dimensions);
+    const w = Math.round(dims.width * 0.56);
+    const h = Math.round(dims.height * 0.44);
+    const maxZ = activeSlide.elements.reduce((m, e) => Math.max(m, e.zIndex ?? (e.freeform ? 8 : 1)), 8);
+    const tableEl: LayoutElement = {
+      id: `table-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      role: 'comparison-table',
+      freeform: true,
+      zIndex: maxZ + 1,
+      tier: 'secondary',
+      hierarchyTag: 'Data · Editable Table',
+      weightScore: 3,
+      x: Math.round((dims.width - w) / 2),
+      y: Math.round((dims.height - h) / 2),
+      w,
+      h,
+      fillType: 'surface',
+      hideHexBadge: true,
+      editedFields: ['title', 'tableHeaders', 'tableRows'],
+      tableStyle: {
+        headerVariant: 'tinted',
+        striped: true,
+        bordered: true,
+      },
+      content: {
+        title: 'Comparison Matrix',
+        tableHeaders: ['Feature', 'Starter', 'Studio Pro', 'Enterprise'],
+        tableRows: [
+          { criterion: 'Layout Engine', values: ['Editorial Grid', 'Editorial + Bento', 'Custom MCP + API'] },
+          { criterion: 'Export Formats', values: ['PNG & PDF', 'PPTX + Figma SVG', 'All Formats + JSON'] },
+          { criterion: 'Brand System', values: ['1 Palette', 'Unlimited Palettes', 'Multi-Brand Tokens'] },
+        ],
+      },
+    };
+    setSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id ? { ...s, elements: [...s.elements, tableEl] } : s
+      )
+    );
+    setSelectedElementId(tableEl.id);
+    showToast('Inserted Editable Table — click any cell to edit');
+  }, [activeSlide.dimensions, activeSlide.elements, activeSlide.id, pushHistory, setSelectedElementId, showToast]);
+
+  const handleUpdateTableStructure = useCallback(
+    (elementId: string, op: 'add-row' | 'del-row' | 'add-col' | 'del-col') => {
+      const target = activeSlide.elements.find((e) => e.id === elementId);
+      if (!target) return;
+      const headers = target.content.tableHeaders?.length
+        ? [...target.content.tableHeaders]
+        : ['Column 1', 'Column 2', 'Column 3'];
+      const rows = target.content.tableRows?.length
+        ? target.content.tableRows.map((r) => ({ criterion: r.criterion, values: [...r.values] }))
+        : [{ criterion: 'Row 1', values: ['Value', 'Value'] }];
+
+      if (op === 'add-row') {
+        rows.push({
+          criterion: `Row ${rows.length + 1}`,
+          values: headers.slice(1).map(() => '—'),
+        });
+      } else if (op === 'del-row') {
+        if (rows.length <= 1) return;
+        rows.pop();
+      } else if (op === 'add-col') {
+        if (headers.length >= 8) return;
+        headers.push(`Col ${headers.length + 1}`);
+        rows.forEach((r) => r.values.push('—'));
+      } else if (op === 'del-col') {
+        if (headers.length <= 2) return;
+        headers.pop();
+        rows.forEach((r) => r.values.pop());
+      }
+      pushHistory();
+      handleUpdateElementContent(elementId, { tableHeaders: headers, tableRows: rows });
+    },
+    [activeSlide.elements, handleUpdateElementContent, pushHistory]
+  );
+
+  const handleInsertPaletteBoxElement = useCallback(() => {
+    pushHistory();
+    const dims = getSlideDimensions(activeSlide.dimensions);
+    const w = Math.round(dims.width * 0.62);
+    const h = Math.round(dims.height * 0.48);
+    const maxZ = activeSlide.elements.reduce((m, e) => Math.max(m, e.zIndex ?? (e.freeform ? 8 : 1)), 8);
+    const paletteEl: LayoutElement = {
+      id: `palette-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      role: 'text-card',
+      boxMode: 'color-palette',
+      paletteBox: createDefaultPaletteBoxConfig(activeSlide.dna.palette),
+      freeform: true,
+      zIndex: maxZ + 1,
+      tier: 'secondary',
+      hierarchyTag: 'Brand · Color Palette',
+      weightScore: 3,
+      x: Math.round((dims.width - w) / 2),
+      y: Math.round((dims.height - h) / 2),
+      w,
+      h,
+      fillType: 'surface',
+      hideHexBadge: true,
+      content: {
+        title: 'Brand Color Palette',
+      },
+    };
+    setSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id ? { ...s, elements: [...s.elements, paletteEl] } : s
+      )
+    );
+    setSelectedElementId(paletteEl.id);
+    showToast('Inserted Brand Color Palette (Auto HEX / RGB / CMYK)');
+  }, [activeSlide.dimensions, activeSlide.dna.palette, activeSlide.elements, activeSlide.id, pushHistory, setSelectedElementId, showToast]);
+
+  const handleInsertChartKind = useCallback(
+    (kind: Exclude<ChartKind, 'custom-svg'>) => {
+      const preset = GENERIC_CHART_CATALOG.find((c) => c.kind === kind) || GENERIC_CHART_CATALOG[0];
+      pushHistory();
+      const dims = getSlideDimensions(activeSlide.dimensions);
+      const w = Math.round(dims.width * 0.44);
+      const h = Math.round(dims.height * 0.5);
+      const maxZ = activeSlide.elements.reduce((m, e) => Math.max(m, e.zIndex ?? (e.freeform ? 8 : 1)), 8);
+      const chartEl: LayoutElement = {
+        id: `chart-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        role: 'chart-bars',
+        freeform: true,
+        zIndex: maxZ + 1,
+        tier: 'secondary',
+        hierarchyTag: `Chart · ${preset.label}`,
+        weightScore: 3,
+        x: Math.round((dims.width - w) / 2),
+        y: Math.round((dims.height - h) / 2),
+        w,
+        h,
+        fillType: 'surface',
+        hideHexBadge: true,
+        editedFields: ['title', 'eyebrow', 'bars'],
+        content: {
+          eyebrow: 'DATA VISUALIZATION',
+          title: preset.label,
+          chartKind: kind,
+          bars: structuredClone(preset.sampleBars),
+        },
+      };
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id ? { ...s, elements: [...s.elements, chartEl] } : s
+        )
+      );
+      setSelectedElementId(chartEl.id);
+      showToast(`Inserted ${preset.label}`);
+    },
+    [activeSlide.dimensions, activeSlide.elements, activeSlide.id, pushHistory, setSelectedElementId, showToast]
+  );
+
+  const handleApplyPairingToSelected = useCallback(
+    (heading: string, body: string) => {
+      if (selectedElementIds.length === 0) return;
+      loadAnyGoogleFont(heading);
+      loadAnyGoogleFont(body);
+      const idSet = new Set(selectedElementIds);
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id
+            ? {
+                ...s,
+                elements: s.elements.map((el) =>
+                  idSet.has(el.id)
+                    ? { ...el, headingFontOverride: heading, bodyFontOverride: body }
+                    : el
+                ),
+              }
+            : s
+        )
+      );
+      showToast(`Applied ${heading} + ${body} to selection`);
+    },
+    [activeSlide.id, pushHistory, selectedElementIds, showToast]
+  );
+
+  const handleDetachElementText = useCallback(
+    (elementId: string) => {
+      const target = activeSlide.elements.find((e) => e.id === elementId);
+      if (!target) return;
+      const titleText =
+        target.content.title || target.content.metricValue || 'Editable Headline';
+      const bodyText = target.content.body || target.content.metricLabel || target.content.author;
+      const eyebrowText = target.content.eyebrow;
+      const maxZ = activeSlide.elements.reduce((m, e) => Math.max(m, e.zIndex ?? (e.freeform ? 8 : 1)), 8);
+      const dims = getSlideDimensions(activeSlide.dimensions);
+
+      pushHistory();
+      const detachedEl: LayoutElement = {
+        id: `detached-text-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        role: 'header',
+        freeform: true,
+        zIndex: maxZ + 2,
+        tier: target.tier,
+        hierarchyTag: 'Detached · Movable Text',
+        weightScore: 1.5,
+        x: Math.round(clamp(target.x + 24, 0, Math.max(0, dims.width - Math.min(target.w, 640)))),
+        y: Math.round(clamp(target.y + 24, 0, Math.max(0, dims.height - 160))),
+        w: Math.max(240, Math.min(target.w, 680)),
+        h: Math.max(120, Math.min(target.h, 240)),
+        fillType: 'none',
+        hideHexBadge: true,
+        headingFontOverride: target.headingFontOverride || activeSlide.dna.headingFont,
+        bodyFontOverride: target.bodyFontOverride || activeSlide.dna.bodyFont,
+        fontScale: target.fontScale,
+        align: target.align,
+        editedFields: ['eyebrow', 'title', 'body'],
+        content: {
+          eyebrow: eyebrowText,
+          title: titleText,
+          body: bodyText,
+        },
+      };
+
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          return {
+            ...s,
+            elements: [
+              ...s.elements.map((el) =>
+                el.id === elementId
+                  ? {
+                      ...el,
+                      hideHexBadge: true,
+                      editedFields: Array.from(
+                        new Set([
+                          ...(el.editedFields || []),
+                          'eyebrow',
+                          'title',
+                          'body',
+                          'metricValue',
+                          'metricLabel',
+                          'metricDelta',
+                          'quote',
+                        ])
+                      ) as (keyof ElementContent)[],
+                      content: {
+                        ...el.content,
+                        eyebrow: '',
+                        title: '',
+                        body: '',
+                        metricValue: '',
+                        metricLabel: '',
+                        metricDelta: '',
+                        quote: '',
+                      },
+                    }
+                  : el
+              ),
+              detachedEl,
+            ],
+          };
+        })
+      );
+      setSelectedElementId(detachedEl.id);
+      showToast('Detached text — drag freely anywhere on canvas');
+    },
+    [activeSlide.dimensions, activeSlide.dna.bodyFont, activeSlide.dna.headingFont, activeSlide.elements, activeSlide.id, pushHistory, setSelectedElementId, showToast]
+  );
+
+  const handleUpdateSlidePageNumber = useCallback(
+    (patch: Partial<SlidePageNumberConfig>) => {
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id
+            ? {
+                ...s,
+                pageNumber: {
+                  ...DEFAULT_PAGE_NUMBER_CONFIG,
+                  ...(s.pageNumber || {}),
+                  ...patch,
+                },
+              }
+            : s
+        )
+      );
+    },
+    [activeSlide.id, pushHistory]
+  );
+
+  const handleApplyPageNumberToAll = useCallback(
+    (hideCovers: boolean) => {
+      const base: SlidePageNumberConfig = {
+        ...DEFAULT_PAGE_NUMBER_CONFIG,
+        ...(activeSlide.pageNumber || {}),
+        enabled: true,
+      };
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s, idx) => {
+          const isCoverSlide = s.archetype === 'cover' || idx === 0;
+          return {
+            ...s,
+            pageNumber: {
+              ...base,
+              enabled: hideCovers && isCoverSlide ? false : true,
+              restartAt: undefined,
+            },
+          };
+        })
+      );
+      showToast(
+        hideCovers
+          ? 'Applied page numbers to all slides (hidden on Cover)'
+          : 'Applied page numbers to all slides'
+      );
+    },
+    [activeSlide.pageNumber, pushHistory, showToast]
   );
 
   const handleChangeDimensions = useCallback(
@@ -1900,39 +2514,72 @@ export default function App() {
         return;
       }
 
+      // Select All (Cmd/Ctrl + A)
       if (
         workspaceTab === 'studio' &&
         viewMode === 'canvas' &&
-        selectedElementId &&
         (e.metaKey || e.ctrlKey) &&
-        e.key.toLowerCase() === 'd'
+        e.key.toLowerCase() === 'a'
       ) {
         e.preventDefault();
-        handleDuplicateElement(selectedElementId);
+        setSelectedElementIds(activeSlide.elements.map((el) => el.id));
+        return;
+      }
+
+      // Group / Ungroup (Cmd/Ctrl + G / Cmd/Ctrl + Shift + G)
+      if (
+        workspaceTab === 'studio' &&
+        viewMode === 'canvas' &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 'g'
+      ) {
+        e.preventDefault();
+        if (e.shiftKey) handleUngroupSelected();
+        else handleGroupSelected();
         return;
       }
 
       if (
         workspaceTab === 'studio' &&
         viewMode === 'canvas' &&
-        selectedElementId &&
+        selectedElementIds.length > 0 &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === 'd'
+      ) {
+        e.preventDefault();
+        handleDuplicateSelected();
+        return;
+      }
+
+      if (
+        workspaceTab === 'studio' &&
+        viewMode === 'canvas' &&
+        selectedElementIds.length > 0 &&
         (e.key === 'Delete' || e.key === 'Backspace')
       ) {
         e.preventDefault();
-        handleDeleteElement(selectedElementId);
+        handleDeleteSelected();
+        return;
+      }
+
+      if (e.key === 'Escape' && selectedElementIds.length > 0) {
+        setSelectedElementIds([]);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    handleDeleteElement,
-    handleDuplicateElement,
+    activeSlide.elements,
+    handleDeleteSelected,
+    handleDuplicateSelected,
+    handleGroupSelected,
     handleRedo,
     handleUndo,
+    handleUngroupSelected,
     isPresenting,
     regenerateActiveSlide,
     refreshExploreWall,
-    selectedElementId,
+    selectedElementIds.length,
     viewMode,
     workspaceTab,
     zoom,
@@ -2342,7 +2989,24 @@ export default function App() {
             locks={locks}
             canOverrideDNA={slides.length > 1}
             overrideDNA={activeSlide.overrideDNA}
+            selectedElement={selectedElement}
             activeChartElement={activeChartElement}
+            pageNumber={activeSlide.pageNumber}
+            onUpdatePageNumber={handleUpdateSlidePageNumber}
+            onApplyPageNumberToAll={handleApplyPageNumberToAll}
+            onAddBlankSlide={handleAddBlankSlide}
+            onInsertFreeText={() => handleInsertFreeElement('text')}
+            onInsertFreeShape={() => handleInsertFreeElement('shape')}
+            onInsertPhotoFrame={() => handleInsertFreeElement('photo')}
+            onInsertColorPaletteBox={handleInsertPaletteBoxElement}
+            onInsertTable={handleInsertTableElement}
+            onInsertIllustration={() => handleInsertFreeElement('illustration')}
+            onInsertFreeIcon={(iconId) => handleInsertFreeElement('icon', { iconId })}
+            onInsertChartKind={handleInsertChartKind}
+            onTriggerUploadPhoto={() => sidebarPhotoInputRef.current?.click()}
+            onTriggerUploadSvgVector={() => sidebarSvgInputRef.current?.click()}
+            onApplyPairingToSelected={handleApplyPairingToSelected}
+            onDetachSelectedText={() => selectedElement && handleDetachElementText(selectedElement.id)}
             onAddChartElement={handleAddChartElement}
             onUpdateElementContent={handleUpdateElementContent}
             onSelectElement={setSelectedElementId}
@@ -2363,10 +3027,221 @@ export default function App() {
             onOpenDocs={() => setWorkspaceTab('docs')}
           />
 
+          {/* Hidden File Inputs for Left Sidebar Insert Drawer */}
+          <input
+            ref={sidebarPhotoInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
+                handleUploadSvgFile(file);
+                e.target.value = '';
+                return;
+              }
+              const reader = new FileReader();
+              reader.onload = () => {
+                if (typeof reader.result === 'string') {
+                  handleInsertFreeElement('photo', {
+                    imageDataUrl: reader.result,
+                    fileName: file.name,
+                  });
+                }
+              };
+              reader.readAsDataURL(file);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={sidebarSvgInputRef}
+            type="file"
+            accept=".svg,image/svg+xml"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              handleUploadSvgFile(file);
+              e.target.value = '';
+            }}
+          />
+
           <main className="flex-1 flex flex-col min-w-0 min-h-0">
-            {/* CONTEXTUAL TOP BAR ABOVE CANVAS: Element Editor when selected, or quiet 1-line slide info */}
+            {/* CONTEXTUAL TOP BAR ABOVE CANVAS: Multi-Select Bar, Single Element Editor, or Quiet Slide Info */}
             <div className="shrink-0 bg-bg border-b border-border px-4 py-1.5 min-h-[44px] flex items-center justify-between gap-3">
-              {viewMode === 'canvas' && selectedElement ? (
+              {viewMode === 'canvas' && selectedElementIds.length > 1 ? (
+                <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded bg-select-soft text-select-text font-semibold text-[11.5px]">
+                      {selectedElementIds.length} Objects Selected
+                    </span>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={handleGroupSelected}
+                        title="Group Selected Objects (Cmd/Ctrl+G)"
+                        className="h-7 px-2 rounded bg-subtle border border-border text-fg hover:bg-muted flex items-center gap-1 text-[11px] font-medium"
+                      >
+                        <Group className="w-3.5 h-3.5" />
+                        <span>Group</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleUngroupSelected}
+                        title="Ungroup Selected Objects (Cmd/Ctrl+Shift+G)"
+                        className="h-7 px-2 rounded bg-subtle border border-border text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 text-[11px] font-medium"
+                      >
+                        <Ungroup className="w-3.5 h-3.5" />
+                        <span>Ungroup</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Alignment & Distribution */}
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleAlignElements('left')}
+                        title="Align Left"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <AlignStartVertical className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAlignElements('center-h')}
+                        title="Align Horizontal Center"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <AlignCenterVertical className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAlignElements('right')}
+                        title="Align Right"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <AlignEndVertical className="w-3.5 h-3.5" />
+                      </button>
+                      <div className="w-px h-4 bg-border mx-0.5" />
+                      <button
+                        type="button"
+                        onClick={() => handleAlignElements('top')}
+                        title="Align Top"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <AlignStartHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAlignElements('center-v')}
+                        title="Align Vertical Middle"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <AlignCenterHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAlignElements('bottom')}
+                        title="Align Bottom"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <AlignEndHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                      {selectedElementIds.length >= 3 && (
+                        <>
+                          <div className="w-px h-4 bg-border mx-0.5" />
+                          <button
+                            type="button"
+                            onClick={() => handleAlignElements('distribute-h')}
+                            title="Distribute Horizontally"
+                            className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                          >
+                            <AlignHorizontalSpaceAround className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAlignElements('distribute-v')}
+                            title="Distribute Vertically"
+                            className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                          >
+                            <AlignVerticalSpaceAround className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Full Arrangement */}
+                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleArrangeElements('front')}
+                        title="Bring to Front"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <ArrowUpToLine className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleArrangeElements('forward')}
+                        title="Bring Forward"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleArrangeElements('backward')}
+                        title="Send Backward"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleArrangeElements('back')}
+                        title="Send to Back"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <ArrowDownToLine className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Right Actions */}
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleDuplicateSelected}
+                      title="Duplicate Selected (Cmd/Ctrl+D)"
+                      className="h-7 px-2 rounded bg-subtle text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 text-[11px]"
+                    >
+                      <CopyPlus className="w-3.5 h-3.5" />
+                      <span>Duplicate</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteSelected}
+                      title="Delete Selected (Delete)"
+                      className="h-7 px-2 rounded bg-subtle text-fg-muted hover:text-danger hover:bg-muted flex items-center gap-1 text-[11px]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedElementIds([])}
+                      title="Clear Selection"
+                      className="h-7 w-7 flex items-center justify-center rounded text-fg-subtle hover:text-fg hover:bg-subtle"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ) : viewMode === 'canvas' && selectedElement ? (
                 <div className="w-full flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[12px]">
                   {/* Left: Element tag + X/Y/W/H */}
                   <div className="flex items-center gap-2 flex-wrap">
@@ -2411,22 +3286,60 @@ export default function App() {
                     <select
                       value={selectedElement.headingFontOverride || ''}
                       onChange={(e) => {
-                        const v = e.target.value || undefined;
+                        const raw = e.target.value;
+                        if (raw.startsWith('pairing:')) {
+                          const pId = raw.slice(8);
+                          const found = CURATED_FONT_PAIRINGS.find((p) => p.id === pId);
+                          if (found) {
+                            handlePatchElement(selectedElement.id, {
+                              headingFontOverride: found.heading,
+                              bodyFontOverride: found.body,
+                            });
+                          }
+                          return;
+                        }
+                        const v = raw || undefined;
                         handlePatchElement(selectedElement.id, {
                           headingFontOverride: v,
                           bodyFontOverride: v,
                         });
                       }}
-                      title="Per-Element Google Font"
-                      className="h-7 px-2 rounded bg-subtle border border-border text-[11.5px] text-fg outline-none max-w-[138px]"
+                      title="Per-Element Font or Recommended Bento/Editorial Pairing"
+                      className="h-7 px-2 rounded bg-subtle border border-border text-[11.5px] text-fg outline-none max-w-[152px]"
                     >
                       <option value="">Deck Font</option>
-                      {elementFontChoices.map((font) => (
-                        <option key={font} value={font}>
-                          {font}
-                        </option>
-                      ))}
+                      <optgroup label="Recommended Pairings">
+                        {CURATED_FONT_PAIRINGS.map((p) => (
+                          <option key={`pair-${p.id}`} value={`pairing:${p.id}`}>
+                            ★ {p.heading} + {p.body}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="All Google Fonts">
+                        {elementFontChoices.map((font) => (
+                          <option key={font} value={font}>
+                            {font}
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
+
+                    {/* Detach / Move Recommended Text out of Bento or Editorial box */}
+                    {selectedElement.boxMode !== 'photo-frame' &&
+                      selectedElement.boxMode !== 'color-palette' &&
+                      selectedElement.role !== 'comparison-table' &&
+                      selectedElement.role !== 'chart-bars' &&
+                      !selectedElement.id.startsWith('detached-text-') && (
+                        <button
+                          type="button"
+                          onClick={() => handleDetachElementText(selectedElement.id)}
+                          title="Detach text into a freeform movable text layer"
+                          className="h-7 px-2 rounded bg-subtle border border-border text-[11px] font-medium text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <MoveUpRight className="w-3 h-3" />
+                          <span>Move Text</span>
+                        </button>
+                      )}
 
                     {/* Font Scale Stepper */}
                     <div className="flex items-center h-7 rounded bg-subtle border border-border px-0.5">
@@ -2718,170 +3631,479 @@ export default function App() {
                   </div>
                   )}
 
-                  {/* Right: Shape vs Photo Frame + Photo controls + Fill + Dup/Delete + Deselect */}
-                  <div className="flex items-center gap-1 shrink-0">
-                    {/* Box Mode: Shape vs Photo Frame (Works on EVERY Editorial & Bento Box) */}
+                  {/* Right: Box Mode (Shape | Photo | Palette) + Palette/Table/Gradient/Fill + Arrange + Dup/Del */}
+                  <div className="flex items-center gap-1 flex-wrap shrink-0">
+                    {/* Box Mode: Shape | Photo Frame | Color Palette */}
                     {selectedElement.role !== 'custom-svg' &&
                       selectedElement.role !== 'free-icon' &&
                       (() => {
-                      const isPhotoMode =
-                        selectedElement.boxMode === 'photo-frame' ||
-                        (selectedElement.boxMode !== 'shape' &&
-                          selectedElement.role === 'media-placeholder');
-                      return (
-                        <div className="flex items-center gap-1 mr-1">
-                          <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                        const isPaletteMode = selectedElement.boxMode === 'color-palette';
+                        const isPhotoMode =
+                          !isPaletteMode &&
+                          (selectedElement.boxMode === 'photo-frame' ||
+                            (selectedElement.boxMode !== 'shape' &&
+                              selectedElement.role === 'media-placeholder'));
+                        const activePaletteBox =
+                          selectedElement.paletteBox ||
+                          createDefaultPaletteBoxConfig(activeSlide.dna.palette);
+                        return (
+                          <div className="flex items-center gap-1 mr-1 flex-wrap">
+                            <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handlePatchElement(selectedElement.id, { boxMode: 'shape' })
+                                }
+                                title="Use box as editable text/shape container"
+                                className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                                  !isPhotoMode && !isPaletteMode
+                                    ? 'bg-surface text-fg shadow-xs'
+                                    : 'text-fg-muted hover:text-fg'
+                                }`}
+                              >
+                                <Square className="w-3 h-3" />
+                                <span>Shape</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handlePatchElement(selectedElement.id, { boxMode: 'photo-frame' });
+                                  showToast('Box switched to Photo Frame — drag & drop an image onto it');
+                                }}
+                                title="Convert box into drag-and-drop Photo Frame"
+                                className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                                  isPhotoMode
+                                    ? 'bg-select text-select-fg shadow-xs'
+                                    : 'text-fg-muted hover:text-fg'
+                                }`}
+                              >
+                                <ImageIcon className="w-3 h-3" />
+                                <span>Photo</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handlePatchElement(selectedElement.id, {
+                                    boxMode: 'color-palette',
+                                    paletteBox:
+                                      selectedElement.paletteBox ||
+                                      createDefaultPaletteBoxConfig(activeSlide.dna.palette),
+                                  });
+                                  showToast(
+                                    'Switched to Color Palette Mode — auto HEX, RGB & CMYK swatches'
+                                  );
+                                }}
+                                title="Convert box into customizable Brand Color Palette (auto HEX/RGB/CMYK)"
+                                className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                                  isPaletteMode
+                                    ? 'bg-inverse text-inverse-fg shadow-xs'
+                                    : 'text-fg-muted hover:text-fg'
+                                }`}
+                              >
+                                <Palette className="w-3 h-3" />
+                                <span>Palette</span>
+                              </button>
+                            </div>
+
+                            {/* INLINE BRAND COLOR PALETTE CUSTOMIZER */}
+                            {isPaletteMode && (
+                              <div className="flex items-center gap-1 flex-wrap pl-1 border-l border-border">
+                                <select
+                                  value={activePaletteBox.layout}
+                                  onChange={(e) =>
+                                    handlePatchElement(selectedElement.id, {
+                                      paletteBox: {
+                                        ...activePaletteBox,
+                                        layout: e.target.value as ColorPaletteLayoutStyle,
+                                      },
+                                    })
+                                  }
+                                  title="Color Palette Shape / Layout"
+                                  className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
+                                >
+                                  <option value="columns">Columns</option>
+                                  <option value="rows">Rows</option>
+                                  <option value="grid">Grid</option>
+                                  <option value="circles">Circles</option>
+                                  <option value="pills">Pills</option>
+                                  <option value="hero-accent">Hero + Strip</option>
+                                </select>
+
+                                <select
+                                  value=""
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    if (!v) return;
+                                    if (v === '__deck__') {
+                                      handlePatchElement(selectedElement.id, {
+                                        paletteBox: {
+                                          ...activePaletteBox,
+                                          colors: createDefaultPaletteBoxConfig(
+                                            activeSlide.dna.palette
+                                          ).colors,
+                                        },
+                                      });
+                                      return;
+                                    }
+                                    const preset = CURATED_PALETTE_BOX_PRESETS.find(
+                                      (p) => p.name === v
+                                    );
+                                    if (preset) {
+                                      handlePatchElement(selectedElement.id, {
+                                        paletteBox: {
+                                          ...activePaletteBox,
+                                          colors: [...preset.colors],
+                                        },
+                                      });
+                                    }
+                                  }}
+                                  title="Load Palette Preset"
+                                  className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
+                                >
+                                  <option value="">Presets…</option>
+                                  <option value="__deck__">Sync Deck Palette</option>
+                                  {CURATED_PALETTE_BOX_PRESETS.map((p) => (
+                                    <option key={p.name} value={p.name}>
+                                      {p.name}
+                                    </option>
+                                  ))}
+                                </select>
+
+                                {/* Editable Swatch Color Pickers */}
+                                <div className="flex items-center gap-0.5">
+                                  {activePaletteBox.colors.map((hex, sIdx) => (
+                                    <label
+                                      key={sIdx}
+                                      title={`Swatch ${sIdx + 1}: ${hex} (click to pick color)`}
+                                      className="h-6 w-6 rounded border border-border bg-subtle flex items-center justify-center cursor-pointer overflow-hidden"
+                                    >
+                                      <input
+                                        type="color"
+                                        value={/^#[0-9A-Fa-f]{6}$/.test(hex) ? hex : '#1883FF'}
+                                        onChange={(e) => {
+                                          const next = [...activePaletteBox.colors];
+                                          next[sIdx] = e.target.value.toUpperCase();
+                                          handlePatchElement(selectedElement.id, {
+                                            paletteBox: { ...activePaletteBox, colors: next },
+                                          });
+                                        }}
+                                        className="w-5 h-5 border-0 bg-transparent cursor-pointer p-0"
+                                      />
+                                    </label>
+                                  ))}
+                                  {activePaletteBox.colors.length < 8 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handlePatchElement(selectedElement.id, {
+                                          paletteBox: {
+                                            ...activePaletteBox,
+                                            colors: [
+                                              ...activePaletteBox.colors,
+                                              activeSlide.dna.palette.accent,
+                                            ],
+                                          },
+                                        })
+                                      }
+                                      title="Add swatch color"
+                                      className="h-6 w-6 rounded border border-dashed border-border-strong text-fg-muted hover:text-fg text-[12px] font-bold flex items-center justify-center"
+                                    >
+                                      +
+                                    </button>
+                                  )}
+                                  {activePaletteBox.colors.length > 2 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handlePatchElement(selectedElement.id, {
+                                          paletteBox: {
+                                            ...activePaletteBox,
+                                            colors: activePaletteBox.colors.slice(0, -1),
+                                          },
+                                        })
+                                      }
+                                      title="Remove last swatch"
+                                      className="h-6 w-5 rounded bg-subtle text-fg-muted hover:text-danger text-[11px] flex items-center justify-center"
+                                    >
+                                      −
+                                    </button>
+                                  )}
+                                </div>
+
+                                {/* HEX / RGB / CMYK Auto-Code Toggles */}
+                                <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5 text-[10px] font-studio-mono">
+                                  {(
+                                    [
+                                      { key: 'showHex', label: 'HEX' },
+                                      { key: 'showRgb', label: 'RGB' },
+                                      { key: 'showCmyk', label: 'CMYK' },
+                                    ] as const
+                                  ).map((codeOpt) => {
+                                    const on = activePaletteBox[codeOpt.key];
+                                    return (
+                                      <button
+                                        key={codeOpt.key}
+                                        type="button"
+                                        onClick={() =>
+                                          handlePatchElement(selectedElement.id, {
+                                            paletteBox: {
+                                              ...activePaletteBox,
+                                              [codeOpt.key]: !on,
+                                            },
+                                          })
+                                        }
+                                        className={`h-6 px-1.5 rounded transition-colors ${
+                                          on
+                                            ? 'bg-surface text-fg font-semibold shadow-xs'
+                                            : 'text-fg-subtle hover:text-fg'
+                                        }`}
+                                      >
+                                        {codeOpt.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                <label
+                                  title="Swatch Gap (px)"
+                                  className="flex items-center gap-0.5 px-1.5 h-7 rounded bg-subtle border border-border font-studio-mono text-[10.5px]"
+                                >
+                                  <span className="text-fg-subtle">Gap</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={32}
+                                    step={4}
+                                    value={activePaletteBox.swatchGap ?? 0}
+                                    onChange={(e) =>
+                                      handlePatchElement(selectedElement.id, {
+                                        paletteBox: {
+                                          ...activePaletteBox,
+                                          swatchGap: clamp(Number(e.target.value) || 0, 0, 32),
+                                        },
+                                      })
+                                    }
+                                    className="w-7 bg-transparent text-fg outline-none tabular-nums"
+                                  />
+                                </label>
+                              </div>
+                            )}
+
+                            {isPhotoMode && (
+                              <>
+                                <label className="h-7 px-2 rounded bg-select-soft text-select-text text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:opacity-90">
+                                  <ImageIcon className="w-3 h-3" />
+                                  <span>
+                                    {selectedElement.content.customImageDataUrl ? 'Replace' : 'Upload'}
+                                  </span>
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (!file) return;
+                                      const reader = new FileReader();
+                                      reader.onload = () => {
+                                        if (typeof reader.result === 'string') {
+                                          handleUpdateElementContent(selectedElement.id, {
+                                            customImageDataUrl: reader.result,
+                                            originalImageDataUrl: reader.result,
+                                            bgRemoved: false,
+                                            mediaLabel: file.name,
+                                          });
+                                          showToast(`Placed photo "${file.name}"`);
+                                        }
+                                      };
+                                      reader.readAsDataURL(file);
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                </label>
+
+                                {selectedElement.content.customImageDataUrl && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={isRemovingBg}
+                                      onClick={() =>
+                                        handleRunRemoveBg(
+                                          selectedElement.id,
+                                          selectedElement.content.bgRemoveTolerance || 34
+                                        )
+                                      }
+                                      title="Auto Remove Background (client-side transparent PNG cutout)"
+                                      className={`h-7 px-2 rounded text-[11px] font-semibold flex items-center gap-1 transition-colors ${
+                                        selectedElement.content.bgRemoved
+                                          ? 'bg-emerald-600 text-white hover:opacity-90'
+                                          : 'bg-subtle border border-border text-fg hover:bg-muted'
+                                      } disabled:opacity-50`}
+                                    >
+                                      <Wand2 className="w-3 h-3" />
+                                      <span>{isRemovingBg ? 'Cutting...' : 'Remove BG'}</span>
+                                    </button>
+
+                                    {selectedElement.content.bgRemoved && (
+                                      <>
+                                        <select
+                                          value={selectedElement.content.bgRemoveTolerance || 34}
+                                          onChange={(e) =>
+                                            handleRunRemoveBg(
+                                              selectedElement.id,
+                                              Number(e.target.value)
+                                            )
+                                          }
+                                          title="Background Cutout Sensitivity"
+                                          className="h-7 px-1 rounded bg-subtle border border-border text-[10.5px] text-fg outline-none"
+                                        >
+                                          <option value={22}>Soft</option>
+                                          <option value={34}>Med</option>
+                                          <option value={48}>Strong</option>
+                                          <option value={64}>Max</option>
+                                        </select>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRestoreBg(selectedElement.id)}
+                                          title="Restore original photo background"
+                                          className="h-7 w-7 flex items-center justify-center rounded bg-subtle border border-border text-fg-muted hover:text-fg"
+                                        >
+                                          <RotateCcw className="w-3 h-3" />
+                                        </button>
+                                      </>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handlePatchElement(selectedElement.id, {
+                                          photoFit:
+                                            selectedElement.photoFit === 'contain'
+                                              ? 'cover'
+                                              : 'contain',
+                                        })
+                                      }
+                                      title="Toggle Cover / Fit framing"
+                                      className="h-7 px-2 rounded bg-subtle border border-border text-[11px] font-medium text-fg-muted hover:text-fg"
+                                    >
+                                      {selectedElement.photoFit === 'contain' ? 'Fit' : 'Cover'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateElementContent(selectedElement.id, {
+                                          customImageDataUrl: undefined,
+                                          originalImageDataUrl: undefined,
+                                          bgRemoved: false,
+                                        })
+                                      }
+                                      title="Clear uploaded photo"
+                                      className="h-7 px-1.5 rounded bg-subtle text-fg-muted hover:text-danger text-[11px]"
+                                    >
+                                      Clear
+                                    </button>
+                                  </>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                    {/* INLINE TABLE CUSTOMIZER when comparison-table is selected */}
+                    {selectedElement.role === 'comparison-table' &&
+                      selectedElement.boxMode !== 'photo-frame' &&
+                      selectedElement.boxMode !== 'color-palette' &&
+                      (() => {
+                        const ts: TableStyleConfig = {
+                          headerVariant: 'tinted',
+                          striped: true,
+                          bordered: true,
+                          ...(selectedElement.tableStyle || {}),
+                        };
+                        return (
+                          <div className="flex items-center gap-1 pr-1.5 mr-1 border-r border-border flex-wrap">
+                            <span className="text-[10.5px] font-semibold text-fg-subtle flex items-center gap-1">
+                              <Table2 className="w-3 h-3" />
+                              Table
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateTableStructure(selectedElement.id, 'add-row')}
+                              className="h-7 px-1.5 rounded bg-subtle border border-border text-[10.5px] font-medium text-fg hover:bg-muted"
+                            >
+                              +Row
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateTableStructure(selectedElement.id, 'del-row')}
+                              className="h-7 px-1.5 rounded bg-subtle border border-border text-[10.5px] font-medium text-fg-muted hover:text-danger"
+                            >
+                              −Row
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateTableStructure(selectedElement.id, 'add-col')}
+                              className="h-7 px-1.5 rounded bg-subtle border border-border text-[10.5px] font-medium text-fg hover:bg-muted"
+                            >
+                              +Col
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateTableStructure(selectedElement.id, 'del-col')}
+                              className="h-7 px-1.5 rounded bg-subtle border border-border text-[10.5px] font-medium text-fg-muted hover:text-danger"
+                            >
+                              −Col
+                            </button>
+                            <select
+                              value={ts.headerVariant}
+                              onChange={(e) =>
+                                handlePatchElement(selectedElement.id, {
+                                  tableStyle: {
+                                    ...ts,
+                                    headerVariant: e.target.value as TableStyleConfig['headerVariant'],
+                                  },
+                                })
+                              }
+                              title="Table Header Style"
+                              className="h-7 px-1.5 rounded bg-subtle border border-border text-[10.5px] text-fg outline-none"
+                            >
+                              <option value="minimal">Hdr: Minimal</option>
+                              <option value="tinted">Hdr: Tinted</option>
+                              <option value="accent">Hdr: Accent</option>
+                            </select>
                             <button
                               type="button"
                               onClick={() =>
-                                handlePatchElement(selectedElement.id, { boxMode: 'shape' })
+                                handlePatchElement(selectedElement.id, {
+                                  tableStyle: { ...ts, striped: !ts.striped },
+                                })
                               }
-                              title="Use box as editable text/shape container"
-                              className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
-                                !isPhotoMode
-                                  ? 'bg-surface text-fg shadow-xs'
-                                  : 'text-fg-muted hover:text-fg'
+                              className={`h-7 px-1.5 rounded border text-[10.5px] font-medium ${
+                                ts.striped
+                                  ? 'bg-inverse text-inverse-fg border-inverse'
+                                  : 'bg-subtle border-border text-fg-muted'
                               }`}
                             >
-                              <Square className="w-3 h-3" />
-                              <span>Shape</span>
+                              Stripes
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                handlePatchElement(selectedElement.id, { boxMode: 'photo-frame' });
-                                showToast('Box switched to Photo Frame — drag & drop an image onto it');
-                              }}
-                              title="Convert box into drag-and-drop Photo Frame"
-                              className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
-                                isPhotoMode
-                                  ? 'bg-select text-select-fg shadow-xs'
-                                  : 'text-fg-muted hover:text-fg'
+                              onClick={() =>
+                                handlePatchElement(selectedElement.id, {
+                                  tableStyle: { ...ts, bordered: !ts.bordered },
+                                })
+                              }
+                              className={`h-7 px-1.5 rounded border text-[10.5px] font-medium ${
+                                ts.bordered
+                                  ? 'bg-inverse text-inverse-fg border-inverse'
+                                  : 'bg-subtle border-border text-fg-muted'
                               }`}
                             >
-                              <ImageIcon className="w-3 h-3" />
-                              <span>Photo Frame</span>
+                              Borders
                             </button>
                           </div>
-
-                          {isPhotoMode && (
-                            <>
-                              <label className="h-7 px-2 rounded bg-select-soft text-select-text text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:opacity-90">
-                                <ImageIcon className="w-3 h-3" />
-                                <span>
-                                  {selectedElement.content.customImageDataUrl ? 'Replace' : 'Upload'}
-                                </span>
-                                <input
-                                  type="file"
-                                  accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    if (!file) return;
-                                    const reader = new FileReader();
-                                    reader.onload = () => {
-                                      if (typeof reader.result === 'string') {
-                                        handleUpdateElementContent(selectedElement.id, {
-                                          customImageDataUrl: reader.result,
-                                          originalImageDataUrl: reader.result,
-                                          bgRemoved: false,
-                                          mediaLabel: file.name,
-                                        });
-                                        showToast(`Placed photo "${file.name}"`);
-                                      }
-                                    };
-                                    reader.readAsDataURL(file);
-                                    e.target.value = '';
-                                  }}
-                                />
-                              </label>
-
-                              {selectedElement.content.customImageDataUrl && (
-                                <>
-                                  {/* Auto Remove BG + Sensitivity + Restore */}
-                                  <button
-                                    type="button"
-                                    disabled={isRemovingBg}
-                                    onClick={() =>
-                                      handleRunRemoveBg(
-                                        selectedElement.id,
-                                        selectedElement.content.bgRemoveTolerance || 34
-                                      )
-                                    }
-                                    title="Auto Remove Background (client-side transparent PNG cutout)"
-                                    className={`h-7 px-2 rounded text-[11px] font-semibold flex items-center gap-1 transition-colors ${
-                                      selectedElement.content.bgRemoved
-                                        ? 'bg-emerald-600 text-white hover:opacity-90'
-                                        : 'bg-subtle border border-border text-fg hover:bg-muted'
-                                    } disabled:opacity-50`}
-                                  >
-                                    <Wand2 className="w-3 h-3" />
-                                    <span>{isRemovingBg ? 'Cutting...' : 'Remove BG'}</span>
-                                  </button>
-
-                                  {selectedElement.content.bgRemoved && (
-                                    <>
-                                      <select
-                                        value={selectedElement.content.bgRemoveTolerance || 34}
-                                        onChange={(e) =>
-                                          handleRunRemoveBg(
-                                            selectedElement.id,
-                                            Number(e.target.value)
-                                          )
-                                        }
-                                        title="Background Cutout Sensitivity"
-                                        className="h-7 px-1 rounded bg-subtle border border-border text-[10.5px] text-fg outline-none"
-                                      >
-                                        <option value={22}>Soft</option>
-                                        <option value={34}>Med</option>
-                                        <option value={48}>Strong</option>
-                                        <option value={64}>Max</option>
-                                      </select>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRestoreBg(selectedElement.id)}
-                                        title="Restore original photo background"
-                                        className="h-7 w-7 flex items-center justify-center rounded bg-subtle border border-border text-fg-muted hover:text-fg"
-                                      >
-                                        <RotateCcw className="w-3 h-3" />
-                                      </button>
-                                    </>
-                                  )}
-
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handlePatchElement(selectedElement.id, {
-                                        photoFit:
-                                          selectedElement.photoFit === 'contain' ? 'cover' : 'contain',
-                                      })
-                                    }
-                                    title="Toggle Cover / Fit framing"
-                                    className="h-7 px-2 rounded bg-subtle border border-border text-[11px] font-medium text-fg-muted hover:text-fg"
-                                  >
-                                    {selectedElement.photoFit === 'contain' ? 'Fit' : 'Cover'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleUpdateElementContent(selectedElement.id, {
-                                        customImageDataUrl: undefined,
-                                        originalImageDataUrl: undefined,
-                                        bgRemoved: false,
-                                      })
-                                    }
-                                    title="Clear uploaded photo"
-                                    className="h-7 px-1.5 rounded bg-subtle text-fg-muted hover:text-danger text-[11px]"
-                                  >
-                                    Clear
-                                  </button>
-                                </>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      );
-                    })()}
+                        );
+                      })()}
 
                     {/* Free Icon Picker + Color when a free-icon is selected */}
                     {selectedElement.role === 'free-icon' && (
@@ -3146,6 +4368,134 @@ export default function App() {
                       );
                     })()}
 
+                    {/* GRADIENT FILL CUSTOMIZER (Linear · Radial · Mesh) */}
+                    {selectedElement.role !== 'custom-svg' &&
+                      selectedElement.role !== 'free-icon' &&
+                      selectedElement.boxMode !== 'color-palette' &&
+                      (() => {
+                        const grad = selectedElement.gradient;
+                        return (
+                          <div className="flex items-center gap-1 pl-1 ml-0.5 border-l border-border">
+                            <select
+                              value={grad ? grad.kind : 'solid'}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val === 'solid') {
+                                  handlePatchElement(selectedElement.id, { gradient: undefined });
+                                  return;
+                                }
+                                const kind = val as GradientKind;
+                                const base =
+                                  grad || createDefaultGradient(activeSlide.dna.palette.accent);
+                                const nextStops =
+                                  kind === 'mesh' && base.stops.length < 4
+                                    ? [
+                                        base.stops[0] || { color: activeSlide.dna.palette.accent, pos: 0 },
+                                        base.stops[1] || { color: '#6366F1', pos: 33 },
+                                        { color: '#EC4899', pos: 66 },
+                                        { color: '#F59E0B', pos: 100 },
+                                      ]
+                                    : base.stops;
+                                handlePatchElement(selectedElement.id, {
+                                  fillType:
+                                    selectedElement.fillType === 'none'
+                                      ? 'surface'
+                                      : selectedElement.fillType,
+                                  gradient: { ...base, kind, stops: nextStops },
+                                });
+                              }}
+                              title="Fill Type: Solid, Linear, Radial, or Mesh Gradient"
+                              className={`h-7 px-1.5 rounded border text-[11px] outline-none ${
+                                grad
+                                  ? 'bg-select-soft border-select text-select-text font-medium'
+                                  : 'bg-subtle border-border text-fg'
+                              }`}
+                            >
+                              <option value="solid">Solid</option>
+                              <option value="linear">Linear</option>
+                              <option value="radial">Radial</option>
+                              <option value="mesh">Mesh</option>
+                            </select>
+
+                            {grad && (
+                              <>
+                                {grad.stops.map((st, stIdx) => (
+                                  <label
+                                    key={stIdx}
+                                    title={`Gradient Stop ${stIdx + 1}: ${st.color}`}
+                                    className="h-6 w-6 rounded border border-border bg-subtle flex items-center justify-center cursor-pointer overflow-hidden"
+                                  >
+                                    <input
+                                      type="color"
+                                      value={/^#[0-9A-Fa-f]{6}$/.test(st.color) ? st.color : '#2563EB'}
+                                      onChange={(e) => {
+                                        const nextStops = grad.stops.map((s, i) =>
+                                          i === stIdx
+                                            ? { ...s, color: e.target.value.toUpperCase() }
+                                            : s
+                                        );
+                                        handlePatchElement(selectedElement.id, {
+                                          gradient: { ...grad, stops: nextStops },
+                                        });
+                                      }}
+                                      className="w-5 h-5 border-0 bg-transparent cursor-pointer p-0"
+                                    />
+                                  </label>
+                                ))}
+
+                                {grad.kind === 'linear' && (
+                                  <label
+                                    title="Linear Gradient Angle (deg)"
+                                    className="flex items-center gap-0.5 px-1 h-7 rounded bg-subtle border border-border font-studio-mono text-[10.5px]"
+                                  >
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={360}
+                                      step={15}
+                                      value={grad.angle}
+                                      onChange={(e) =>
+                                        handlePatchElement(selectedElement.id, {
+                                          gradient: {
+                                            ...grad,
+                                            angle: ((Number(e.target.value) || 0) + 360) % 360,
+                                          },
+                                        })
+                                      }
+                                      className="w-8 bg-transparent text-fg outline-none tabular-nums"
+                                    />
+                                    <span className="text-fg-subtle">°</span>
+                                  </label>
+                                )}
+
+                                <select
+                                  value=""
+                                  onChange={(e) => {
+                                    const preset = GRADIENT_PRESETS.find(
+                                      (p) => p.id === e.target.value
+                                    );
+                                    if (preset) {
+                                      handlePatchElement(selectedElement.id, {
+                                        gradient: structuredClone(preset.config) as GradientFillConfig,
+                                      });
+                                    }
+                                  }}
+                                  title="Quick Gradient Presets"
+                                  className="h-7 px-1 rounded bg-subtle border border-border text-[10.5px] text-fg outline-none"
+                                >
+                                  <option value="">★</option>
+                                  {GRADIENT_PRESETS.map((gp) => (
+                                    <option key={gp.id} value={gp.id}>
+                                      {gp.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                     {/* Show / Hide #HEX Badge Toggle */}
                     <button
                       type="button"
@@ -3189,34 +4539,72 @@ export default function App() {
                       <Columns2 className="w-3.5 h-3.5" />
                     </button>
 
-                    {/* Layer Order (Bring Forward / Send Back) */}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handlePatchElement(selectedElement.id, {
-                          zIndex: (selectedElement.zIndex ?? (selectedElement.freeform ? 8 : 1)) + 1,
-                        })
-                      }
-                      title="Bring Forward"
-                      className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-fg hover:bg-muted"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handlePatchElement(selectedElement.id, {
-                          zIndex: Math.max(
-                            1,
-                            (selectedElement.zIndex ?? (selectedElement.freeform ? 8 : 1)) - 1
-                          ),
-                        })
-                      }
-                      title="Send Backward"
-                      className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-fg hover:bg-muted"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
+                    {/* Full Arrange: Front · Fwd · Bwd · Back */}
+                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleArrangeElements('front', [selectedElement.id])}
+                        title="Bring to Front"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <ArrowUpToLine className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleArrangeElements('forward', [selectedElement.id])}
+                        title="Bring Forward"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleArrangeElements('backward', [selectedElement.id])}
+                        title="Send Backward"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleArrangeElements('back', [selectedElement.id])}
+                        title="Send to Back"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <ArrowDownToLine className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Quick Align to Canvas Center H / Center V */}
+                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleAlignElements('center-h', [selectedElement.id])}
+                        title="Center Horizontally on Canvas"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <AlignCenterVertical className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAlignElements('center-v', [selectedElement.id])}
+                        title="Center Vertically on Canvas"
+                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
+                      >
+                        <AlignCenterHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {selectedElement.groupId && (
+                      <button
+                        type="button"
+                        onClick={handleUngroupSelected}
+                        title="Ungroup"
+                        className="h-7 px-1.5 rounded bg-subtle border border-border text-fg-muted hover:text-fg text-[10.5px] flex items-center gap-1"
+                      >
+                        <Ungroup className="w-3 h-3" />
+                      </button>
+                    )}
 
                     <div className="h-4 w-px bg-border mx-0.5" />
 
@@ -3230,10 +4618,9 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      disabled={activeSlide.elements.length <= 1}
                       onClick={() => handleDeleteElement(selectedElement.id)}
                       title="Delete Element"
-                      className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-danger hover:bg-muted disabled:opacity-35"
+                      className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-danger hover:bg-muted"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -3341,7 +4728,9 @@ export default function App() {
                     onZoomChange={setZoom}
                     fixAutoLayout={fixAutoLayout}
                     selectedElementId={selectedElementId}
+                    selectedElementIds={selectedElementIds}
                     onSelectElement={setSelectedElementId}
+                    onSelectElements={setSelectedElementIds}
                     onUpdateElementContent={handleUpdateElementContent}
                     onElementsChange={handleUpdateElementsLive}
                     onStartHistoryBatch={pushHistory}
@@ -3349,160 +4738,22 @@ export default function App() {
                     onCroppingElementChange={setCroppingElementId}
                     onAutoTrimElement={handleAutoTrimElement}
                     onResetElementCrop={handleResetElementCrop}
+                    pageNumberText={deckPageNumbers[activeSlide.id] || null}
+                    onContextMenuCanvas={(info) => {
+                      if (info.elementId && !selectedElementIds.includes(info.elementId)) {
+                        setSelectedElementIds([info.elementId]);
+                      }
+                      setContextMenu({
+                        x: info.clientX,
+                        y: info.clientY,
+                        elementId: info.elementId,
+                      });
+                    }}
                   />
                 </div>
 
-                {/* FIGMA UI3 FLOATING BOTTOM CANVAS ACTION BAR + FREE INSERT POPOVER */}
-                <div
-                  ref={insertMenuRef}
-                  className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)]"
-                >
-                  {insertMenuOpen && (
-                    <div className="absolute bottom-full left-0 mb-2 w-[310px] rounded-xl bg-raised border border-border shadow-[0_14px_38px_rgba(15,23,42,0.16)] p-3 space-y-3 z-30">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11.5px] font-semibold text-fg">
-                          Insert Free Element
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setInsertMenuOpen(false)}
-                          className="h-5 w-5 rounded flex items-center justify-center text-fg-subtle hover:text-fg hover:bg-subtle"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
-
-                      {/* Quick Free Insert Buttons */}
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <label className="px-2.5 py-2 rounded-lg bg-subtle hover:bg-muted border border-border text-[11.5px] font-medium text-fg flex items-center gap-2 cursor-pointer transition-colors">
-                          <ImageIcon className="w-3.5 h-3.5 text-select shrink-0" />
-                          <span>Upload Photo</span>
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              if (
-                                file.type === 'image/svg+xml' ||
-                                /\.svg$/i.test(file.name)
-                              ) {
-                                handleUploadSvgFile(file);
-                                e.target.value = '';
-                                return;
-                              }
-                              const reader = new FileReader();
-                              reader.onload = () => {
-                                if (typeof reader.result === 'string') {
-                                  handleInsertFreeElement('photo', {
-                                    imageDataUrl: reader.result,
-                                    fileName: file.name,
-                                  });
-                                }
-                              };
-                              reader.readAsDataURL(file);
-                              e.target.value = '';
-                            }}
-                          />
-                        </label>
-                        <label
-                          title="Upload editable SVG vector (recolorable up to 5 colors; 6+ colors kept original)"
-                          className="px-2.5 py-2 rounded-lg bg-subtle hover:bg-muted border border-border text-[11.5px] font-medium text-fg flex items-center gap-2 cursor-pointer transition-colors"
-                        >
-                          <FileCode2 className="w-3.5 h-3.5 text-select shrink-0" />
-                          <span>Upload SVG</span>
-                          <input
-                            type="file"
-                            accept=".svg,image/svg+xml"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              handleUploadSvgFile(file);
-                              e.target.value = '';
-                            }}
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => handleInsertFreeElement('photo')}
-                          className="px-2.5 py-2 rounded-lg bg-subtle hover:bg-muted border border-border text-[11.5px] font-medium text-fg flex items-center gap-2 transition-colors text-left"
-                        >
-                          <ImageIcon className="w-3.5 h-3.5 text-fg-muted shrink-0" />
-                          <span>Photo Frame</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleInsertFreeElement('illustration')}
-                          className="px-2.5 py-2 rounded-lg bg-subtle hover:bg-muted border border-border text-[11.5px] font-medium text-fg flex items-center gap-2 transition-colors text-left"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-select shrink-0" />
-                          <span>Illustration</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleInsertFreeElement('text')}
-                          className="px-2.5 py-2 rounded-lg bg-subtle hover:bg-muted border border-border text-[11.5px] font-medium text-fg flex items-center gap-2 transition-colors text-left"
-                        >
-                          <Type className="w-3.5 h-3.5 text-fg-muted shrink-0" />
-                          <span>Free Text</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleInsertFreeElement('shape')}
-                          className="px-2.5 py-2 rounded-lg bg-subtle hover:bg-muted border border-border text-[11.5px] font-medium text-fg flex items-center gap-2 transition-colors text-left"
-                        >
-                          <Shapes className="w-3.5 h-3.5 text-fg-muted shrink-0" />
-                          <span>Free Shape</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleAddChartElement();
-                            setInsertMenuOpen(false);
-                          }}
-                          className="col-span-2 px-2.5 py-2 rounded-lg bg-subtle hover:bg-muted border border-border text-[11.5px] font-medium text-fg flex items-center justify-center gap-2 transition-colors"
-                        >
-                          <BarChart3 className="w-3.5 h-3.5 text-fg-muted shrink-0" />
-                          <span>Data Chart</span>
-                        </button>
-                      </div>
-                      <p className="text-[10.5px] text-fg-subtle leading-snug">
-                        SVG vectors with up to {MAX_EDITABLE_SVG_COLORS} colors can be recolored live; 6+ colors stay locked to preserve complex artwork.
-                      </p>
-
-                      {/* Vector Icons Grid */}
-                      <div className="pt-2 border-t border-border space-y-1.5">
-                        <div className="text-[10.5px] font-semibold text-fg-subtle uppercase tracking-wider">
-                          Free Vector Icons
-                        </div>
-                        <div className="grid grid-cols-8 gap-1">
-                          {FREE_ICON_CATALOG.map((ic) => {
-                            const previewUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-                              buildFreeIconSvg(ic.id, '#334155')
-                            )}`;
-                            return (
-                              <button
-                                key={ic.id}
-                                type="button"
-                                title={`Insert ${ic.label} icon`}
-                                onClick={() => handleInsertFreeElement('icon', { iconId: ic.id })}
-                                className="h-8 w-8 rounded-md bg-subtle hover:bg-select-soft border border-border hover:border-select flex items-center justify-center transition-colors"
-                              >
-                                <img
-                                  src={previewUri}
-                                  alt={ic.label}
-                                  className="w-4 h-4 pointer-events-none"
-                                />
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
+                {/* FIGMA UI3 FLOATING BOTTOM CANVAS ACTION BAR (Insert opens spacious Left Sidebar) */}
+                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)]">
                   <div className="bg-raised/95 backdrop-blur-md border border-border rounded-xl shadow-[0_8px_28px_rgba(15,23,42,0.12)] px-2 py-1.5 flex items-center gap-1.5 overflow-x-auto">
                     <button
                       type="button"
@@ -3516,16 +4767,28 @@ export default function App() {
 
                     <button
                       type="button"
-                      onClick={() => setInsertMenuOpen((v) => !v)}
-                      title="Freely insert Photo, Icon, Illustration, Text, Shape, or Chart"
+                      onClick={() =>
+                        setActiveRailTab((prev) => (prev === 'insert' ? null : 'insert'))
+                      }
+                      title="Open Left Insert Sidebar (Blocks, Photos, SVG, 13 Charts, Icons)"
                       className={`h-8 px-2.5 text-[12px] font-medium rounded-lg flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                        insertMenuOpen
+                        activeRailTab === 'insert'
                           ? 'bg-inverse text-inverse-fg'
                           : 'bg-subtle hover:bg-muted text-fg'
                       }`}
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Insert</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleAddBlankSlide}
+                      title="Add Empty Blank Canvas Slide"
+                      className="h-8 px-2.5 bg-subtle hover:bg-muted text-fg text-[12px] font-medium rounded-lg flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <FilePlus2 className="w-3.5 h-3.5" />
+                      <span className="hidden md:inline">Blank</span>
                     </button>
 
                     <button
@@ -3670,11 +4933,347 @@ export default function App() {
                 setSelectedElementId(null);
               }}
               onAddSlide={handleAddSlide}
+              onAddBlankSlide={handleAddBlankSlide}
               onDuplicateSlide={handleDuplicateSlide}
               onDeleteSlide={handleDeleteSlide}
               onMoveSlide={handleMoveSlide}
             />
           </main>
+        </div>
+      )}
+
+      {/* PROFESSIONAL RIGHT-CLICK CANVAS CONTEXT MENU */}
+      {contextMenu && workspaceTab === 'studio' && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            left: Math.min(contextMenu.x, Math.max(12, window.innerWidth - 236)),
+            top: Math.min(contextMenu.y, Math.max(12, window.innerHeight - 400)),
+          }}
+          className="fixed z-50 w-[224px] rounded-lg bg-raised border border-border shadow-[0_14px_38px_rgba(15,23,42,0.18)] py-1.5 text-[12px] text-fg select-none"
+        >
+          {contextMenu.elementId ? (
+            <>
+              {/* Arrange */}
+              <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                Arrange
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  handleArrangeElements('front');
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  <ArrowUpToLine className="w-3.5 h-3.5 text-fg-muted" />
+                  Bring to Front
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleArrangeElements('forward');
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  <ArrowUp className="w-3.5 h-3.5 text-fg-muted" />
+                  Bring Forward
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleArrangeElements('backward');
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  <ArrowDown className="w-3.5 h-3.5 text-fg-muted" />
+                  Send Backward
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleArrangeElements('back');
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  <ArrowDownToLine className="w-3.5 h-3.5 text-fg-muted" />
+                  Send to Back
+                </span>
+              </button>
+
+              <div className="my-1 border-t border-border" />
+
+              {/* Alignment quick row */}
+              <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                Align {selectedElementIds.length > 1 ? 'Selection' : 'to Canvas'}
+              </div>
+              <div className="px-2 pb-1 grid grid-cols-6 gap-0.5">
+                {(
+                  [
+                    { id: 'left', title: 'Align Left', Icon: AlignStartVertical },
+                    { id: 'center-h', title: 'Center H', Icon: AlignCenterVertical },
+                    { id: 'right', title: 'Align Right', Icon: AlignEndVertical },
+                    { id: 'top', title: 'Align Top', Icon: AlignStartHorizontal },
+                    { id: 'center-v', title: 'Center V', Icon: AlignCenterHorizontal },
+                    { id: 'bottom', title: 'Align Bottom', Icon: AlignEndHorizontal },
+                  ] as const
+                ).map(({ id, title, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    title={title}
+                    onClick={() => {
+                      handleAlignElements(id);
+                      setContextMenu(null);
+                    }}
+                    className="h-7 rounded hover:bg-subtle flex items-center justify-center text-fg-muted hover:text-fg"
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </button>
+                ))}
+              </div>
+
+              <div className="my-1 border-t border-border" />
+
+              {selectedElementIds.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleGroupSelected();
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <Group className="w-3.5 h-3.5 text-fg-muted" />
+                    Group Selected
+                  </span>
+                  <span className="font-studio-mono text-[10px] text-fg-subtle">⌘G</span>
+                </button>
+              )}
+
+              {selectedElement?.groupId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleUngroupSelected();
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <Ungroup className="w-3.5 h-3.5 text-fg-muted" />
+                    Ungroup
+                  </span>
+                  <span className="font-studio-mono text-[10px] text-fg-subtle">⇧⌘G</span>
+                </button>
+              )}
+
+              {selectedElement && isCroppableElement(selectedElement) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCroppingElementId(selectedElement.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+                >
+                  <Crop className="w-3.5 h-3.5 text-fg-muted" />
+                  <span>Crop Asset</span>
+                </button>
+              )}
+
+              {selectedElement && selectedElementIds.length === 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handlePatchElement(selectedElement.id, { boxMode: 'photo-frame' });
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>Convert to Photo Frame</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handlePatchElement(selectedElement.id, {
+                        boxMode: 'color-palette',
+                        paletteBox:
+                          selectedElement.paletteBox ||
+                          createDefaultPaletteBoxConfig(activeSlide.dna.palette),
+                      });
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+                  >
+                    <Palette className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>Convert to Color Palette</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSplitElement(selectedElement.id, 'vertical');
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+                  >
+                    <Columns2 className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>Split Box Left / Right</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleDetachElementText(selectedElement.id);
+                      setContextMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+                  >
+                    <MoveUpRight className="w-3.5 h-3.5 text-fg-muted" />
+                    <span>Detach / Move Text</span>
+                  </button>
+                </>
+              )}
+
+              <div className="my-1 border-t border-border" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleDuplicateSelected();
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  <CopyPlus className="w-3.5 h-3.5 text-fg-muted" />
+                  Duplicate
+                </span>
+                <span className="font-studio-mono text-[10px] text-fg-subtle">⌘D</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleDeleteSelected();
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle text-danger flex items-center justify-between"
+              >
+                <span className="flex items-center gap-2">
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </span>
+                <span className="font-studio-mono text-[10px]">Del</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                Insert on Canvas
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  handleInsertFreeElement('text');
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+              >
+                <Type className="w-3.5 h-3.5 text-fg-muted" />
+                <span>Add Text Box</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleInsertFreeElement('shape');
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+              >
+                <Square className="w-3.5 h-3.5 text-fg-muted" />
+                <span>Add Shape / Card</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleInsertFreeElement('photo');
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+              >
+                <ImageIcon className="w-3.5 h-3.5 text-fg-muted" />
+                <span>Add Photo Frame</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleInsertPaletteBoxElement();
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+              >
+                <Palette className="w-3.5 h-3.5 text-fg-muted" />
+                <span>Add Color Palette</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleInsertTableElement();
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+              >
+                <Table2 className="w-3.5 h-3.5 text-fg-muted" />
+                <span>Add Editable Table</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleInsertChartKind('bar');
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-fg-muted" />
+                <span>Add Data Chart</span>
+              </button>
+              <div className="my-1 border-t border-border" />
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedElementIds(activeSlide.elements.map((el) => el.id));
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center justify-between"
+              >
+                <span>Select All Objects</span>
+                <span className="font-studio-mono text-[10px] text-fg-subtle">⌘A</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleAddBlankSlide();
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"
+              >
+                <FilePlus2 className="w-3.5 h-3.5 text-fg-muted" />
+                <span>Add Blank Canvas Slide</span>
+              </button>
+            </>
+          )}
         </div>
       )}
 

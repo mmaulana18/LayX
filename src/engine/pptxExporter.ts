@@ -23,6 +23,13 @@ import {
   hasActiveCrop,
   renderCroppedImageDataUrlForExport,
 } from './assetCropEngine';
+import { renderGradientToBase64SvgDataUrl } from './gradientEngine';
+import {
+  computePaletteSwatchRects,
+  createDefaultPaletteBoxConfig,
+} from './colorPaletteBoxEngine';
+import { computeDeckPageNumbers } from './pageNumberEngine';
+import { bindDataToCustomSvg, buildNativeChartSvg } from './svgChartEngine';
 
 const cleanHex = (hex: string) => hex.replace(/^#/, '').toUpperCase();
 
@@ -140,6 +147,7 @@ export async function exportSlidesToPptx(
   pptx.layout = 'MODULA_CUSTOM';
   pptx.title = fileName.replace(/\.pptx$/i, '');
   pptx.author = 'Modula Layout Studio';
+  const deckPageNumbers = computeDeckPageNumbers(slides);
 
   for (const slide of slides) {
     const rawSlide = pptx.addSlide();
@@ -246,8 +254,25 @@ export async function exportSlidesToPptx(
       const innerH = !hasFill ? el.h : Math.max(40, el.h - padY * 2);
       const textAlign = el.align || (isRtl ? 'right' : 'left');
 
-      // 1. Native background container shape (when filled)
-      if (colors.bg) {
+      // 1. Native background container shape (Gradient SVG image or solid editable shape)
+      if (el.gradient && el.gradient.stops && el.gradient.stops.length >= 2) {
+        const elRadius =
+          el.cornerRadiusOverride !== undefined ? el.cornerRadiusOverride : slideDna.cornerRadius;
+        const gradDataUrl = renderGradientToBase64SvgDataUrl(
+          el.gradient,
+          el.w,
+          el.h,
+          Math.min(elRadius, Math.round(Math.min(el.w, el.h) / 4)),
+          `pptx_grad_${el.id.replace(/[^a-zA-Z0-9]/g, '')}`
+        );
+        rawSlide.addImage({
+          data: gradDataUrl,
+          x: toX(el.x),
+          y: toY(el.y),
+          w: toX(el.w),
+          h: toY(el.h),
+        });
+      } else if (colors.bg) {
         addNativeContainerShape(pptx, rawSlide, el, slide, colors.bg, toX, toY);
       }
 
@@ -390,6 +415,97 @@ export async function exportSlidesToPptx(
           });
           continue;
         }
+      }
+
+      // 1C. Brand Guideline Color Palette Box Mode (native editable swatches + HEX/RGB/CMYK)
+      if (el.boxMode === 'color-palette') {
+        const cfg = el.paletteBox || createDefaultPaletteBoxConfig(palette);
+        const rects = computePaletteSwatchRects(cfg, el.x, el.y, el.w, el.h);
+        rects.forEach((sw, sIdx) => {
+          const m = sw.meta;
+          const ink = sw.isCircle ? colors.text : m.inkColor;
+          const mutedInk = sw.isCircle ? colors.muted : m.mutedInkColor;
+          if (sw.isCircle) {
+            rawSlide.addShape(pptx.ShapeType.ellipse, {
+              x: toX(sw.x),
+              y: toY(sw.y),
+              w: toX(sw.w),
+              h: toY(sw.h),
+              fill: { color: cleanHex(m.hex) },
+              line: { type: 'none' },
+            });
+          } else {
+            const rectRadius =
+              sw.rx > 0 ? Math.min(0.5, sw.rx / Math.max(1, Math.min(sw.w, sw.h))) : 0;
+            rawSlide.addShape(
+              rectRadius > 0 ? pptx.ShapeType.roundRect : pptx.ShapeType.rect,
+              {
+                x: toX(sw.x),
+                y: toY(sw.y),
+                w: toX(sw.w),
+                h: toY(sw.h),
+                ...(rectRadius > 0 ? { rectRadius } : {}),
+                fill: { color: cleanHex(m.hex) },
+                line: { type: 'none' },
+              }
+            );
+          }
+
+          const isRowStrip = cfg.layout === 'rows' || (cfg.layout === 'hero-accent' && sIdx > 0);
+          if (isRowStrip) {
+            const inlineParts: string[] = [];
+            if (cfg.showHex !== false) inlineParts.push(`HEX ${m.hexNoHash}`);
+            if (cfg.showRgb) inlineParts.push(`RGB ${m.rgb}`);
+            if (cfg.showCmyk) inlineParts.push(`CMYK ${m.cmyk}`);
+            if (inlineParts.length > 0) {
+              rawSlide.addText(inlineParts.join('   ·   '), {
+                x: toX(sw.labelX),
+                y: toY(sw.y),
+                w: toX(sw.labelW),
+                h: toY(sw.h),
+                fontFace: 'IBM Plex Mono',
+                fontSize: Math.max(8, Math.round(Math.min(14, sw.h * 0.18))),
+                bold: true,
+                color: cleanHex(ink),
+                align: sw.labelAlign,
+                valign: 'middle',
+                margin: 0,
+              });
+            }
+          } else {
+            const textRuns: PptxGenJS.TextProps[] = [];
+            const compact = sw.w < 170 || sw.labelH < 120;
+            const lblPt = compact ? 7 : 8.5;
+            const valPt = compact ? 9 : 11;
+            const appendEntry = (label: string, value: string, isLast: boolean) => {
+              textRuns.push({
+                text: `${label}\n`,
+                options: { fontFace: dna.bodyFont, fontSize: lblPt, bold: true, color: cleanHex(mutedInk) },
+              });
+              textRuns.push({
+                text: isLast ? value : `${value}\n`,
+                options: { fontFace: 'IBM Plex Mono', fontSize: valPt, bold: true, color: cleanHex(ink) },
+              });
+            };
+            const entries: [string, string][] = [];
+            if (cfg.showHex !== false) entries.push(['HEX', m.hexNoHash]);
+            if (cfg.showRgb) entries.push(['RGB', m.rgb]);
+            if (cfg.showCmyk) entries.push(['CMYK', m.cmyk]);
+            entries.forEach(([l, v], idx) => appendEntry(l, v, idx === entries.length - 1));
+            if (textRuns.length > 0) {
+              rawSlide.addText(textRuns, {
+                x: toX(sw.labelX),
+                y: toY(sw.labelY),
+                w: toX(sw.labelW),
+                h: toY(Math.max(40, sw.labelH)),
+                align: sw.labelAlign,
+                valign: sw.isCircle ? 'top' : 'bottom',
+                margin: 0,
+              });
+            }
+          }
+        });
+        continue;
       }
 
       // 2. Role-specific native editable shapes & text boxes
@@ -704,6 +820,49 @@ export async function exportSlidesToPptx(
           cursorY += 68;
         }
         const availH = Math.max(80, innerY + innerH - cursorY);
+        const chartKind = el.content.chartKind || 'bar';
+
+        if (chartKind === 'custom-svg' && el.content.customSvgChart?.rawSvg) {
+          const boundSvg = bindDataToCustomSvg(
+            el.content.customSvgChart,
+            bars,
+            palette,
+            colors.text
+          );
+          rawSlide.addImage({
+            data: `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(boundSvg)))}`,
+            x: toX(innerX),
+            y: toY(cursorY),
+            w: toX(innerW),
+            h: toY(availH),
+          });
+          continue;
+        }
+
+        if (chartKind !== 'bar' && chartKind !== 'horizontal-bar' && chartKind !== 'custom-svg') {
+          const chartSvg = buildNativeChartSvg({
+            kind: chartKind,
+            bars,
+            width: Math.max(120, Math.round(innerW)),
+            height: Math.max(80, Math.round(availH)),
+            accent: palette.accent,
+            accentSoft: palette.accentSoft,
+            border: palette.border,
+            textColor: colors.text,
+            mutedColor: colors.muted,
+            fontFamily: dna.bodyFont,
+            isAccentFill: el.fillType === 'accent',
+          });
+          rawSlide.addImage({
+            data: `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(chartSvg)))}`,
+            x: toX(innerX),
+            y: toY(cursorY),
+            w: toX(innerW),
+            h: toY(availH),
+          });
+          continue;
+        }
+
         const rowH = Math.min(72, availH / Math.max(1, bars.length));
         bars.forEach((bar, idx) => {
           const yRow = cursorY + idx * rowH;
@@ -1468,16 +1627,47 @@ export async function exportSlidesToPptx(
           cursorY += 34;
         }
         const colW = innerW / headers.length;
+        const tStyle = el.tableStyle || {
+          headerVariant: 'tinted' as const,
+          striped: true,
+          bordered: true,
+        };
+        const hdrBg =
+          tStyle.headerVariant === 'accent'
+            ? palette.accent
+            : tStyle.headerVariant === 'tinted'
+            ? palette.accentSoft
+            : null;
+        const hdrFg =
+          tStyle.headerVariant === 'accent'
+            ? palette.textOnAccent
+            : tStyle.headerVariant === 'tinted'
+            ? palette.textOnAccentSoft
+            : colors.text;
+        if (hdrBg) {
+          rawSlide.addShape(pptx.ShapeType.roundRect, {
+            x: toX(innerX),
+            y: toY(cursorY),
+            w: toX(innerW),
+            h: toY(42),
+            rectRadius: 0.08,
+            fill: { color: cleanHex(hdrBg) },
+            line: { type: 'none' },
+          });
+        }
         headers.forEach((h, i) => {
           pptxSlide.addText(h, {
-            x: toX(innerX + i * colW),
-            y: toY(cursorY),
-            w: toX(colW - 12),
+            x: toX(innerX + i * colW + 8),
+            y: toY(cursorY + 2),
+            w: toX(colW - 16),
             h: toY(38),
             fontFace: dna.headingFont,
             fontSize: toPt(20),
             bold: true,
-            color: cleanHex(i === headers.length - 1 ? colors.accent : colors.text),
+            color: cleanHex(
+              tStyle.headerVariant === 'minimal' && i === headers.length - 1 ? colors.accent : hdrFg
+            ),
+            valign: 'middle',
             margin: 0,
           });
         });
@@ -1485,17 +1675,29 @@ export async function exportSlidesToPptx(
         const rowH = Math.min(92, (innerY + innerH - cursorY) / Math.max(1, rows.length));
         rows.forEach((r, rIdx) => {
           const ry = cursorY + rIdx * rowH;
-          pptxSlide.addShape(pptx.ShapeType.line, {
-            x: toX(innerX),
-            y: toY(ry),
-            w: toX(innerW),
-            h: 0,
-            line: { color: cleanHex(palette.border), pt: 0.75 },
-          });
+          if (tStyle.striped && rIdx % 2 === 1) {
+            rawSlide.addShape(pptx.ShapeType.rect, {
+              x: toX(innerX),
+              y: toY(ry),
+              w: toX(innerW),
+              h: toY(rowH),
+              fill: { color: cleanHex(palette.surfaceAlt), transparency: 45 },
+              line: { type: 'none' },
+            });
+          }
+          if (tStyle.bordered !== false) {
+            pptxSlide.addShape(pptx.ShapeType.line, {
+              x: toX(innerX),
+              y: toY(ry),
+              w: toX(innerW),
+              h: 0,
+              line: { color: cleanHex(palette.border), pt: 0.75 },
+            });
+          }
           pptxSlide.addText(r.criterion, {
-            x: toX(innerX),
+            x: toX(innerX + 8),
             y: toY(ry + 10),
-            w: toX(colW - 12),
+            w: toX(colW - 16),
             h: toY(rowH - 16),
             fontFace: dna.headingFont,
             fontSize: toPt(19),
@@ -1948,6 +2150,38 @@ export async function exportSlidesToPptx(
           margin: 0,
         });
       }
+    }
+
+    // Flexible Slide Page Number overlay (when enabled for this slide)
+    const pageNumText = deckPageNumbers[slide.id];
+    if (pageNumText) {
+      const pos = slide.pageNumber?.position || 'bottom-right';
+      const isTop = pos.startsWith('top-');
+      const isLeft = pos.endsWith('-left');
+      const isCenter = pos.endsWith('-center');
+      const boxW = 240;
+      const boxH = 36;
+      const marginX = 48;
+      const marginY = 24;
+      const px = isLeft
+        ? marginX
+        : isCenter
+        ? Math.round((slideDims.width - boxW) / 2)
+        : slideDims.width - marginX - boxW;
+      const py = isTop ? marginY : slideDims.height - marginY - boxH;
+      rawSlide.addText(pageNumText, {
+        x: toX(px),
+        y: toY(py),
+        w: toX(boxW),
+        h: toY(boxH),
+        fontFace: 'IBM Plex Mono',
+        fontSize: 10,
+        bold: true,
+        color: cleanHex(palette.mutedOnBg),
+        align: isLeft ? 'left' : isCenter ? 'center' : 'right',
+        valign: 'middle',
+        margin: 0,
+      });
     }
   }
 

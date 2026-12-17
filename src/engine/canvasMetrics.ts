@@ -1,23 +1,63 @@
 import { CanvasDimensions, LayoutElement, SizeUnit, TextDirection } from '../types/layout';
 import { CANVAS_H, CANVAS_W, clamp } from './mathUtils';
 
+export type CanvasPresetCategory =
+  | 'Presentation'
+  | 'Instagram'
+  | 'TikTok & Shorts'
+  | 'YouTube'
+  | 'LinkedIn'
+  | 'X / Twitter'
+  | 'Facebook'
+  | 'Print & Poster';
+
 export interface CanvasPreset {
   id: string;
   label: string;
   ratioLabel: string;
+  category: CanvasPresetCategory;
   widthPx: number;
   heightPx: number;
   defaultUnit: SizeUnit;
 }
 
 export const CANVAS_PRESETS: CanvasPreset[] = [
-  { id: '16:9', label: 'Widescreen Deck', ratioLabel: '16:9', widthPx: 1920, heightPx: 1080, defaultUnit: 'px' },
-  { id: '4:3', label: 'Classic Slide', ratioLabel: '4:3', widthPx: 1600, heightPx: 1200, defaultUnit: 'px' },
-  { id: '1:1', label: 'Square Carousel', ratioLabel: '1:1', widthPx: 1080, heightPx: 1080, defaultUnit: 'px' },
-  { id: '4:5', label: 'Social Portrait', ratioLabel: '4:5', widthPx: 1080, heightPx: 1350, defaultUnit: 'px' },
-  { id: '9:16', label: 'Vertical Story', ratioLabel: '9:16', widthPx: 1080, heightPx: 1920, defaultUnit: 'px' },
-  { id: 'a4-landscape', label: 'A4 Landscape', ratioLabel: '297×210mm', widthPx: 1123, heightPx: 794, defaultUnit: 'mm' },
-  { id: 'a4-portrait', label: 'A4 Portrait', ratioLabel: '210×297mm', widthPx: 794, heightPx: 1123, defaultUnit: 'mm' },
+  // Presentation
+  { id: '16:9', label: 'Widescreen Deck', ratioLabel: '16:9', category: 'Presentation', widthPx: 1920, heightPx: 1080, defaultUnit: 'px' },
+  { id: '4:3', label: 'Classic Slide', ratioLabel: '4:3', category: 'Presentation', widthPx: 1600, heightPx: 1200, defaultUnit: 'px' },
+  { id: '16:10', label: 'Keynote Wide', ratioLabel: '16:10', category: 'Presentation', widthPx: 1920, heightPx: 1200, defaultUnit: 'px' },
+
+  // Instagram
+  { id: 'ig-square', label: 'IG Square Post', ratioLabel: '1:1', category: 'Instagram', widthPx: 1080, heightPx: 1080, defaultUnit: 'px' },
+  { id: 'ig-portrait', label: 'IG Portrait / Carousel', ratioLabel: '4:5', category: 'Instagram', widthPx: 1080, heightPx: 1350, defaultUnit: 'px' },
+  { id: 'ig-story', label: 'IG Story / Reel', ratioLabel: '9:16', category: 'Instagram', widthPx: 1080, heightPx: 1920, defaultUnit: 'px' },
+  { id: 'ig-landscape', label: 'IG Landscape Post', ratioLabel: '1.91:1', category: 'Instagram', widthPx: 1080, heightPx: 566, defaultUnit: 'px' },
+
+  // TikTok & Shorts
+  { id: 'tiktok-video', label: 'TikTok / Shorts Cover', ratioLabel: '9:16', category: 'TikTok & Shorts', widthPx: 1080, heightPx: 1920, defaultUnit: 'px' },
+
+  // YouTube
+  { id: 'yt-thumb', label: 'YouTube Thumbnail', ratioLabel: '16:9', category: 'YouTube', widthPx: 1280, heightPx: 720, defaultUnit: 'px' },
+  { id: 'yt-banner', label: 'YouTube Channel Banner', ratioLabel: '16:9', category: 'YouTube', widthPx: 2560, heightPx: 1440, defaultUnit: 'px' },
+
+  // LinkedIn
+  { id: 'li-post', label: 'LinkedIn Square Post', ratioLabel: '1:1', category: 'LinkedIn', widthPx: 1200, heightPx: 1200, defaultUnit: 'px' },
+  { id: 'li-carousel', label: 'LinkedIn Carousel PDF', ratioLabel: '4:5', category: 'LinkedIn', widthPx: 1080, heightPx: 1350, defaultUnit: 'px' },
+  { id: 'li-banner', label: 'LinkedIn Cover Banner', ratioLabel: '4:1', category: 'LinkedIn', widthPx: 1584, heightPx: 396, defaultUnit: 'px' },
+
+  // X / Twitter
+  { id: 'x-post', label: 'X / Twitter Post', ratioLabel: '16:9', category: 'X / Twitter', widthPx: 1600, heightPx: 900, defaultUnit: 'px' },
+  { id: 'x-header', label: 'X / Twitter Header', ratioLabel: '3:1', category: 'X / Twitter', widthPx: 1500, heightPx: 500, defaultUnit: 'px' },
+
+  // Facebook
+  { id: 'fb-post', label: 'Facebook Feed Post', ratioLabel: '1.91:1', category: 'Facebook', widthPx: 1200, heightPx: 630, defaultUnit: 'px' },
+  { id: 'fb-cover', label: 'Facebook Page Cover', ratioLabel: '2.7:1', category: 'Facebook', widthPx: 851, heightPx: 315, defaultUnit: 'px' },
+  { id: 'fb-story', label: 'Facebook Story', ratioLabel: '9:16', category: 'Facebook', widthPx: 1080, heightPx: 1920, defaultUnit: 'px' },
+
+  // Print & Poster
+  { id: 'a4-landscape', label: 'A4 Landscape', ratioLabel: '297×210mm', category: 'Print & Poster', widthPx: 1123, heightPx: 794, defaultUnit: 'mm' },
+  { id: 'a4-portrait', label: 'A4 Portrait', ratioLabel: '210×297mm', category: 'Print & Poster', widthPx: 794, heightPx: 1123, defaultUnit: 'mm' },
+  { id: 'poster-2-3', label: 'Editorial Poster', ratioLabel: '2:3', category: 'Print & Poster', widthPx: 1200, heightPx: 1800, defaultUnit: 'px' },
 ];
 
 export const DEFAULT_CANVAS_DIMENSIONS: CanvasDimensions = {

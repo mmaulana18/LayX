@@ -31,6 +31,11 @@ import {
   isCroppableElement,
   normalizeCropRect,
 } from '../engine/assetCropEngine';
+import {
+  createDefaultPaletteBoxConfig,
+  getPaletteSwatchMeta,
+} from '../engine/colorPaletteBoxEngine';
+import { buildCssGradient } from '../engine/gradientEngine';
 
 interface SlideCanvasProps {
   slide: GeneratedSlide;
@@ -42,7 +47,9 @@ interface SlideCanvasProps {
   onZoomChange?: (nextZoom: number) => void;
   fixAutoLayout?: boolean;
   selectedElementId?: string | null;
+  selectedElementIds?: string[];
   onSelectElement?: (id: string | null) => void;
+  onSelectElements?: (ids: string[]) => void;
   onUpdateElementContent?: (elementId: string, patch: Partial<ElementContent>) => void;
   onElementsChange?: (nextElements: LayoutElement[]) => void;
   onStartHistoryBatch?: () => void;
@@ -50,6 +57,8 @@ interface SlideCanvasProps {
   onCroppingElementChange?: (id: string | null) => void;
   onAutoTrimElement?: (elementId: string) => void;
   onResetElementCrop?: (elementId: string) => void;
+  onContextMenuCanvas?: (info: { clientX: number; clientY: number; elementId: string | null }) => void;
+  pageNumberText?: string | null;
   className?: string;
 }
 
@@ -174,7 +183,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onZoomChange,
   fixAutoLayout = true,
   selectedElementId = null,
+  selectedElementIds,
   onSelectElement,
+  onSelectElements,
   onUpdateElementContent,
   onElementsChange,
   onStartHistoryBatch,
@@ -182,14 +193,53 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
   onCroppingElementChange,
   onAutoTrimElement,
   onResetElementCrop,
+  onContextMenuCanvas,
+  pageNumberText = null,
   className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const slideSurfaceRef = useRef<HTMLDivElement>(null);
+  const marqueeJustFinishedRef = useRef(false);
   const [fitScale, setFitScale] = useState(0.5);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isSpaceHeld, setIsSpaceHeld] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
+  const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [internalCroppingId, setInternalCroppingId] = useState<string | null>(null);
+
+  const activeSelectedIds = React.useMemo(
+    () =>
+      selectedElementIds !== undefined
+        ? selectedElementIds
+        : selectedElementId
+        ? [selectedElementId]
+        : [],
+    [selectedElementIds, selectedElementId]
+  );
+
+  const selectIds = useCallback(
+    (ids: string[]) => {
+      const unique = Array.from(new Set(ids));
+      if (onSelectElements) {
+        onSelectElements(unique);
+      } else {
+        onSelectElement?.(unique.length > 0 ? unique[unique.length - 1] : null);
+      }
+    },
+    [onSelectElement, onSelectElements]
+  );
+
+  const resolveGroupSelectionIds = useCallback(
+    (elId: string, list: LayoutElement[]): string[] => {
+      const found = list.find((item) => item.id === elId);
+      if (!found) return [elId];
+      if (found.groupId) {
+        return list.filter((item) => item.groupId === found.groupId).map((item) => item.id);
+      }
+      return [elId];
+    },
+    []
+  );
 
   const activeCroppingId =
     controlledCroppingId !== undefined ? controlledCroppingId : internalCroppingId;
@@ -236,7 +286,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
   const isPhotoFrameEl = (el: LayoutElement): boolean => {
     if (el.boxMode === 'photo-frame') return true;
-    if (el.boxMode === 'shape') return false;
+    if (el.boxMode === 'shape' || el.boxMode === 'color-palette') return false;
     return el.role === 'media-placeholder';
   };
 
@@ -392,35 +442,83 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     };
   }, [interactive, fitContainer]);
 
-  // Pan stage via Space+Drag, Middle-Mouse Drag, or Alt+Drag
+  // Pan stage via Space+Drag / Middle-Mouse / Alt+Drag, OR Marquee Multi-Select via Left-Drag on background
   const handleStagePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!interactive || !fitContainer) return;
       const shouldPan = e.button === 1 || (e.button === 0 && (isSpaceHeld || e.altKey));
-      if (!shouldPan) return;
+      if (shouldPan) {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsPanning(true);
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const originPan = { ...latestRef.current.pan };
 
-      e.preventDefault();
-      e.stopPropagation();
-      setIsPanning(true);
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const originPan = { ...latestRef.current.pan };
+        const onMove = (ev: PointerEvent) => {
+          setPan({
+            x: clamp(originPan.x + (ev.clientX - startX), -1400, 1400),
+            y: clamp(originPan.y + (ev.clientY - startY), -900, 900),
+          });
+        };
+        const onUp = () => {
+          setIsPanning(false);
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        return;
+      }
 
-      const onMove = (ev: PointerEvent) => {
-        setPan({
-          x: clamp(originPan.x + (ev.clientX - startX), -1400, 1400),
-          y: clamp(originPan.y + (ev.clientY - startY), -900, 900),
-        });
-      };
-      const onUp = () => {
-        setIsPanning(false);
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
+      // Left-button drag on empty canvas starts Marquee Multi-Select
+      if (e.button === 0 && slideSurfaceRef.current) {
+        const rect = slideSurfaceRef.current.getBoundingClientRect();
+        const sc = latestRef.current.effectiveScale || 0.5;
+        const startX = (e.clientX - rect.left) / sc;
+        const startY = (e.clientY - rect.top) / sc;
+        let isMarquee = false;
+
+        const onMove = (ev: PointerEvent) => {
+          const curX = (ev.clientX - rect.left) / sc;
+          const curY = (ev.clientY - rect.top) / sc;
+          if (!isMarquee && Math.hypot(curX - startX, curY - startY) < 6) return;
+          isMarquee = true;
+          const mx = Math.min(startX, curX);
+          const my = Math.min(startY, curY);
+          const mw = Math.abs(curX - startX);
+          const mh = Math.abs(curY - startY);
+          setMarqueeRect({ x: mx, y: my, w: mw, h: mh });
+
+          const hits = latestRef.current.elements
+            .filter(
+              (el) =>
+                el.x < mx + mw &&
+                el.x + el.w > mx &&
+                el.y < my + mh &&
+                el.y + el.h > my
+            )
+            .map((el) => el.id);
+          selectIds(hits);
+        };
+
+        const onUp = () => {
+          if (isMarquee) {
+            marqueeJustFinishedRef.current = true;
+            setTimeout(() => {
+              marqueeJustFinishedRef.current = false;
+            }, 60);
+          }
+          setMarqueeRect(null);
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      }
     },
-    [fitContainer, interactive, isSpaceHeld]
+    [fitContainer, interactive, isSpaceHeld, selectIds]
   );
 
   // 8-Handle Resize with Elastic Auto-Layout Coupling
@@ -561,11 +659,34 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
 
       e.stopPropagation();
-      onSelectElement?.(el.id);
+      const baseElements = latestRef.current.elements.map((item) => ({ ...item }));
+      const groupIds = resolveGroupSelectionIds(el.id, baseElements);
+
+      let nextSelection: string[];
+      if (e.shiftKey) {
+        const allInSelection = groupIds.every((id) => activeSelectedIds.includes(id));
+        if (allInSelection) {
+          nextSelection = activeSelectedIds.filter((id) => !groupIds.includes(id));
+        } else {
+          nextSelection = Array.from(new Set([...activeSelectedIds, ...groupIds]));
+        }
+        selectIds(nextSelection);
+        return;
+      }
+
+      if (activeSelectedIds.includes(el.id) && activeSelectedIds.length > 1) {
+        nextSelection = activeSelectedIds;
+      } else {
+        nextSelection = groupIds;
+        selectIds(nextSelection);
+      }
+
+      const dragIds = nextSelection.length > 0 ? nextSelection : [el.id];
+      const dragIdSet = new Set(dragIds);
+      const isMultiDrag = dragIds.length > 1;
 
       const startClientX = e.clientX;
       const startClientY = e.clientY;
-      const baseElements = latestRef.current.elements.map((item) => ({ ...item }));
       let dragging = false;
       let startedHistory = false;
       let activeSwapTarget: string | null = null;
@@ -583,7 +704,26 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         const dx = (ev.clientX - startClientX) / sc;
         const dy = (ev.clientY - startClientY) / sc;
 
-        if (el.freeform || !latestRef.current.fixAutoLayout) {
+        if (isMultiDrag) {
+          if (!startedHistory) {
+            startedHistory = true;
+            latestRef.current.onStartHistoryBatch?.();
+          }
+          const snapDx = Math.round(dx / 8) * 8;
+          const snapDy = Math.round(dy / 8) * 8;
+          const cw = latestRef.current.canvasW;
+          const ch = latestRef.current.canvasH;
+          const next = baseElements.map((item) => {
+            if (!dragIdSet.has(item.id)) return item;
+            return {
+              ...item,
+              freeform: true,
+              x: clamp(Math.round(item.x + snapDx), -item.w + 32, cw - 32),
+              y: clamp(Math.round(item.y + snapDy), -item.h + 32, ch - 32),
+            };
+          });
+          latestRef.current.onElementsChange?.(next);
+        } else if (el.freeform || !latestRef.current.fixAutoLayout) {
           if (!startedHistory) {
             startedHistory = true;
             latestRef.current.onStartHistoryBatch?.();
@@ -609,7 +749,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       };
 
       const onUp = () => {
-        if (dragging && latestRef.current.fixAutoLayout && activeSwapTarget) {
+        if (!isMultiDrag && dragging && latestRef.current.fixAutoLayout && activeSwapTarget) {
           latestRef.current.onStartHistoryBatch?.();
           const swapped = swapElementBounds(baseElements, el.id, activeSwapTarget);
           latestRef.current.onElementsChange?.(swapped);
@@ -624,7 +764,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     },
-    [activeCroppingId, interactive, isSpaceHeld, onSelectElement]
+    [activeCroppingId, activeSelectedIds, interactive, isSpaceHeld, resolveGroupSelectionIds, selectIds]
   );
 
   const editableProps = (
@@ -642,7 +782,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       onPointerDown: (e) => {
         if (isSpaceHeld || e.altKey || e.button === 1) return;
         e.stopPropagation();
-        onSelectElement?.(elId);
+        selectIds([elId]);
       },
       onClick: (e) => {
         e.stopPropagation();
@@ -672,7 +812,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       ...rawEl,
       content: resolveElementDisplayContent(rawEl, palette, specimenActive),
     };
-    const colors = resolveElementColors(el.fillType, palette, el.customBgHex);
+    const colors = resolveElementColors(
+      el.fillType,
+      palette,
+      el.gradient?.stops?.[0]?.color || el.customBgHex
+    );
     const fScale = el.fontScale ?? 1;
     const computeAdaptiveFontSize = (
       opts: Parameters<typeof rawComputeAdaptiveFontSize>[0]
@@ -858,6 +1002,308 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           </div>
         );
       }
+    }
+
+    // 0A-2. UNIVERSAL BRAND COLOR PALETTE MODE (Auto HEX · RGB · CMYK with customizable layouts)
+    if (el.boxMode === 'color-palette') {
+      const cfg = el.paletteBox || createDefaultPaletteBoxConfig(palette);
+      const swatchColors = cfg.colors.length > 0 ? cfg.colors : ['#042E7B', '#1883FF', '#E3F2FF'];
+      const metas = swatchColors.map((hex) => getPaletteSwatchMeta(hex));
+      const gapPx = Math.max(0, Math.min(32, cfg.swatchGap ?? 0));
+      const swRad = Math.max(0, cfg.swatchRadius ?? 0);
+      const compactSpec = el.w < 460 || el.h < 220 || metas.length > 5;
+      const specLabelPx = compactSpec ? 11 : 14;
+      const specValPx = compactSpec ? 12 : 16;
+
+      const renderSpecStack = (m: ReturnType<typeof getPaletteSwatchMeta>, forceDarkText = false) => {
+        const ink = forceDarkText ? palette.textOnSurface : m.inkColor;
+        const muted = forceDarkText ? palette.mutedOnSurface : m.mutedInkColor;
+        return (
+          <div className="flex flex-col items-center text-center gap-1.5 select-none pointer-events-none">
+            {cfg.showHex && (
+              <div className="flex flex-col items-center leading-tight">
+                <span
+                  style={{
+                    fontFamily: `'${activeBodyFont}', sans-serif`,
+                    fontSize: `${specLabelPx}px`,
+                    fontWeight: 700,
+                    letterSpacing: '0.06em',
+                    color: muted,
+                  }}
+                >
+                  HEX
+                </span>
+                <span
+                  className="tabular-nums"
+                  style={{
+                    fontFamily: `'IBM Plex Mono', monospace`,
+                    fontSize: `${specValPx}px`,
+                    fontWeight: 600,
+                    color: ink,
+                  }}
+                >
+                  {m.hexNoHash}
+                </span>
+              </div>
+            )}
+            {cfg.showRgb && (
+              <div className="flex flex-col items-center leading-tight">
+                <span
+                  style={{
+                    fontFamily: `'${activeBodyFont}', sans-serif`,
+                    fontSize: `${specLabelPx}px`,
+                    fontWeight: 700,
+                    letterSpacing: '0.06em',
+                    color: muted,
+                  }}
+                >
+                  RGB
+                </span>
+                <span
+                  className="tabular-nums"
+                  style={{
+                    fontFamily: `'IBM Plex Mono', monospace`,
+                    fontSize: `${specValPx}px`,
+                    fontWeight: 500,
+                    color: ink,
+                  }}
+                >
+                  {m.rgb}
+                </span>
+              </div>
+            )}
+            {cfg.showCmyk && (
+              <div className="flex flex-col items-center leading-tight">
+                <span
+                  style={{
+                    fontFamily: `'${activeBodyFont}', sans-serif`,
+                    fontSize: `${specLabelPx}px`,
+                    fontWeight: 700,
+                    letterSpacing: '0.06em',
+                    color: muted,
+                  }}
+                >
+                  CMYK
+                </span>
+                <span
+                  className="tabular-nums"
+                  style={{
+                    fontFamily: `'IBM Plex Mono', monospace`,
+                    fontSize: `${specValPx}px`,
+                    fontWeight: 500,
+                    color: ink,
+                  }}
+                >
+                  {m.cmyk}
+                </span>
+              </div>
+            )}
+          </div>
+        );
+      };
+
+      if (cfg.layout === 'rows') {
+        return (
+          <div
+            className="w-full h-full flex flex-col"
+            style={{ gap: `${gapPx}px`, padding: gapPx > 0 ? `${Math.min(16, gapPx)}px` : '0px' }}
+          >
+            {metas.map((m, i) => (
+              <div
+                key={`${m.hex}-${i}`}
+                className="flex-1 flex items-center justify-between px-6 min-h-0"
+                style={{ backgroundColor: m.hex, borderRadius: `${swRad}px` }}
+              >
+                <span
+                  className="tabular-nums"
+                  style={{
+                    fontFamily: `'IBM Plex Mono', monospace`,
+                    fontSize: `${compactSpec ? 15 : 20}px`,
+                    fontWeight: 700,
+                    color: m.inkColor,
+                  }}
+                >
+                  {cfg.showHex ? m.hex : `Swatch ${i + 1}`}
+                </span>
+                <div className="flex items-center gap-6 tabular-nums">
+                  {cfg.showRgb && (
+                    <span
+                      style={{
+                        fontFamily: `'IBM Plex Mono', monospace`,
+                        fontSize: `${specValPx}px`,
+                        color: m.mutedInkColor,
+                      }}
+                    >
+                      RGB {m.rgb}
+                    </span>
+                  )}
+                  {cfg.showCmyk && (
+                    <span
+                      style={{
+                        fontFamily: `'IBM Plex Mono', monospace`,
+                        fontSize: `${specValPx}px`,
+                        color: m.mutedInkColor,
+                      }}
+                    >
+                      CMYK {m.cmyk}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      }
+
+      if (cfg.layout === 'circles') {
+        const circleSize = Math.max(
+          42,
+          Math.min(
+            Math.floor((el.w - gapPx * (metas.length + 1)) / Math.max(1, metas.length) - 18),
+            Math.floor(el.h * 0.44)
+          )
+        );
+        return (
+          <div
+            className="w-full h-full flex items-center justify-around"
+            style={{ gap: `${Math.max(10, gapPx)}px`, padding: '20px' }}
+          >
+            {metas.map((m, i) => (
+              <div key={`${m.hex}-${i}`} className="flex flex-col items-center gap-3">
+                <div
+                  style={{
+                    width: `${circleSize}px`,
+                    height: `${circleSize}px`,
+                    borderRadius: '9999px',
+                    backgroundColor: m.hex,
+                    border: `2px solid ${palette.border}`,
+                  }}
+                />
+                {renderSpecStack(m, true)}
+              </div>
+            ))}
+          </div>
+        );
+      }
+
+      if (cfg.layout === 'pills') {
+        return (
+          <div
+            className="w-full h-full flex items-stretch"
+            style={{ gap: `${Math.max(12, gapPx)}px`, padding: '18px' }}
+          >
+            {metas.map((m, i) => (
+              <div
+                key={`${m.hex}-${i}`}
+                className="flex-1 flex flex-col justify-end items-center pb-6 px-2"
+                style={{
+                  backgroundColor: m.hex,
+                  borderRadius: '9999px',
+                }}
+              >
+                {renderSpecStack(m)}
+              </div>
+            ))}
+          </div>
+        );
+      }
+
+      if (cfg.layout === 'grid') {
+        const cols = metas.length <= 2 ? metas.length : metas.length <= 4 ? 2 : 3;
+        return (
+          <div
+            className="w-full h-full grid"
+            style={{
+              gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+              gap: `${Math.max(10, gapPx)}px`,
+              padding: '14px',
+            }}
+          >
+            {metas.map((m, i) => (
+              <div
+                key={`${m.hex}-${i}`}
+                className="flex flex-col justify-end items-center p-4"
+                style={{
+                  backgroundColor: m.hex,
+                  borderRadius: `${Math.max(8, swRad)}px`,
+                }}
+              >
+                {renderSpecStack(m)}
+              </div>
+            ))}
+          </div>
+        );
+      }
+
+      if (cfg.layout === 'hero-accent' && metas.length >= 2) {
+        const [primary, ...rest] = metas;
+        return (
+          <div
+            className="w-full h-full flex"
+            style={{ gap: `${gapPx}px`, padding: gapPx > 0 ? `${Math.min(14, gapPx)}px` : '0px' }}
+          >
+            <div
+              className="flex-[1.6] flex flex-col justify-end items-start p-7"
+              style={{ backgroundColor: primary.hex, borderRadius: `${swRad}px` }}
+            >
+              {renderSpecStack(primary)}
+            </div>
+            <div className="flex-1 flex flex-col" style={{ gap: `${gapPx}px` }}>
+              {rest.map((m, i) => (
+                <div
+                  key={`${m.hex}-${i}`}
+                  className="flex-1 flex items-center justify-between px-5"
+                  style={{ backgroundColor: m.hex, borderRadius: `${swRad}px` }}
+                >
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: `${specValPx}px`,
+                      fontWeight: 700,
+                      color: m.inkColor,
+                    }}
+                  >
+                    {cfg.showHex ? m.hexNoHash : ''}
+                  </span>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: `${specLabelPx}px`,
+                      color: m.mutedInkColor,
+                    }}
+                  >
+                    {cfg.showRgb ? m.rgb : cfg.showCmyk ? m.cmyk : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
+
+      // Default: 'columns' — Vertical editorial brand swatches (like Ocean Breeze / Colours Cafe)
+      return (
+        <div
+          className="w-full h-full flex items-stretch"
+          style={{ gap: `${gapPx}px`, padding: gapPx > 0 ? `${Math.min(14, gapPx)}px` : '0px' }}
+        >
+          {metas.map((m, i) => (
+            <div
+              key={`${m.hex}-${i}`}
+              className="flex-1 flex flex-col justify-end items-center px-2"
+              style={{
+                backgroundColor: m.hex,
+                borderRadius: `${swRad}px`,
+                paddingBottom: `${Math.max(16, Math.round(el.h * 0.08))}px`,
+              }}
+            >
+              {renderSpecStack(m)}
+            </div>
+          ))}
+        </div>
+      );
     }
 
     // 0B. FREE-INSERT VECTOR ICON STICKER
@@ -1206,12 +1652,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             {el.content.metricDelta && (
               <div
                 style={{
-                  fontFamily: `'${dna.bodyFont}', sans-serif`,
+                  fontFamily: `'${activeBodyFont}', sans-serif`,
                   fontSize: '16px',
                   fontWeight: 600,
                   color: el.fillType === 'accent' ? colors.text : colors.accent,
                   opacity: 0.9,
                 }}
+                {...editableProps(el.id, 'metricDelta', el.content.metricDelta)}
               >
                 {el.content.metricDelta}
               </div>
@@ -2554,71 +3001,180 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       );
     }
 
-    // 7E. COMPARISON FEATURE MATRIX TABLE
+    // 7E. COMPARISON FEATURE MATRIX TABLE (Fully Inline-Editable & Customizable)
     if (el.role === 'comparison-table') {
       const headers = el.content.tableHeaders || ['Criteria', 'Option A', 'Option B'];
       const rows = el.content.tableRows || [];
+      const tStyle = el.tableStyle || {
+        headerVariant: 'minimal' as const,
+        striped: false,
+        bordered: true,
+      };
+      const commitHeader = (colIdx: number, nextVal: string) => {
+        if (!onUpdateElementContent) return;
+        const nextHeaders = [...headers];
+        nextHeaders[colIdx] = nextVal;
+        onUpdateElementContent(el.id, { tableHeaders: nextHeaders });
+      };
+      const commitCell = (rowIdx: number, colIdx: number, nextVal: string) => {
+        if (!onUpdateElementContent) return;
+        const nextRows = rows.map((row, idx) => {
+          if (idx !== rowIdx) return row;
+          if (colIdx === 0) return { ...row, criterion: nextVal };
+          const nextVals = [...row.values];
+          while (nextVals.length < headers.length - 1) nextVals.push('—');
+          nextVals[colIdx - 1] = nextVal;
+          return { ...row, values: nextVals };
+        });
+        onUpdateElementContent(el.id, { tableRows: nextRows });
+      };
+
+      const headerBg =
+        tStyle.headerVariant === 'accent'
+          ? palette.accent
+          : tStyle.headerVariant === 'tinted'
+          ? palette.accentSoft
+          : 'transparent';
+      const headerInk =
+        tStyle.headerVariant === 'accent'
+          ? palette.textOnAccent
+          : tStyle.headerVariant === 'tinted'
+          ? palette.textOnAccentSoft
+          : colors.text;
+
       return (
         <div
           className="w-full h-full flex flex-col justify-between gap-3"
           style={{ padding: `${padY}px ${padX}px` }}
         >
-          {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
-          <div className="flex-1 flex flex-col justify-center min-h-0">
+          {el.content.eyebrow && (
+            <div style={eyebrowStyle} {...editableProps(el.id, 'eyebrow', el.content.eyebrow)}>
+              {el.content.eyebrow}
+            </div>
+          )}
+          <div className="flex-1 flex flex-col justify-center min-h-0 overflow-hidden">
             <div
-              className="grid gap-4 pb-3.5"
+              className="grid gap-3 items-center"
               style={{
-                gridTemplateColumns: `1.2fr repeat(${headers.length - 1}, 1fr)`,
-                borderBottom: `2px solid ${palette.border}`,
+                gridTemplateColumns: `1.25fr repeat(${Math.max(1, headers.length - 1)}, 1fr)`,
+                backgroundColor: headerBg,
+                padding: tStyle.headerVariant === 'minimal' ? '0 0 12px 0' : '12px 14px',
+                borderRadius: tStyle.headerVariant === 'minimal' ? '0px' : '8px',
+                borderBottom:
+                  tStyle.headerVariant === 'minimal' ? `2px solid ${palette.border}` : 'none',
               }}
             >
               {headers.map((h, i) => (
                 <div
-                  key={h + i}
+                  key={`th-${i}`}
+                  contentEditable={interactive && Boolean(onUpdateElementContent)}
+                  suppressContentEditableWarning
+                  onPointerDown={(e) => {
+                    if (!interactive) return;
+                    e.stopPropagation();
+                    selectIds([el.id]);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') e.currentTarget.blur();
+                    e.stopPropagation();
+                  }}
+                  onBlur={(e) => {
+                    const txt = (e.currentTarget.textContent || '').trim();
+                    if (txt !== h) commitHeader(i, txt);
+                  }}
+                  className="outline-none focus:ring-2 focus:ring-[#2563EB]/60 rounded-sm cursor-text select-text"
                   style={{
-                    fontFamily: `'${dna.headingFont}', sans-serif`,
-                    fontSize: '21px',
+                    fontFamily: `'${activeHeadingFont}', sans-serif`,
+                    fontSize: '20px',
                     fontWeight: 700,
-                    color: i === headers.length - 1 ? colors.accent : colors.text,
+                    color:
+                      tStyle.headerVariant === 'minimal' && i === headers.length - 1
+                        ? colors.accent
+                        : headerInk,
                   }}
                 >
                   {h}
                 </div>
               ))}
             </div>
-            <div className="divide-y" style={{ borderColor: palette.border }}>
+            <div className="flex flex-col">
               {rows.map((r, rIdx) => (
                 <div
-                  key={r.criterion + rIdx}
-                  className="grid gap-4 py-4 items-center"
+                  key={`tr-${rIdx}`}
+                  className="grid gap-3 items-center"
                   style={{
-                    gridTemplateColumns: `1.2fr repeat(${headers.length - 1}, 1fr)`,
-                    borderColor: palette.border,
+                    gridTemplateColumns: `1.25fr repeat(${Math.max(1, headers.length - 1)}, 1fr)`,
+                    padding: tStyle.headerVariant === 'minimal' ? '14px 0' : '12px 14px',
+                    borderBottom: tStyle.bordered ? `1px solid ${palette.border}` : 'none',
+                    backgroundColor:
+                      tStyle.striped && rIdx % 2 === 1
+                        ? palette.isDark
+                          ? 'rgba(255,255,255,0.04)'
+                          : 'rgba(15,23,42,0.03)'
+                        : 'transparent',
                   }}
                 >
                   <div
+                    contentEditable={interactive && Boolean(onUpdateElementContent)}
+                    suppressContentEditableWarning
+                    onPointerDown={(e) => {
+                      if (!interactive) return;
+                      e.stopPropagation();
+                      selectIds([el.id]);
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') e.currentTarget.blur();
+                      e.stopPropagation();
+                    }}
+                    onBlur={(e) => {
+                      const txt = (e.currentTarget.textContent || '').trim();
+                      if (txt !== r.criterion) commitCell(rIdx, 0, txt);
+                    }}
+                    className="outline-none focus:ring-2 focus:ring-[#2563EB]/60 rounded-sm cursor-text select-text"
                     style={{
-                      fontFamily: `'${dna.headingFont}', sans-serif`,
-                      fontSize: '20px',
+                      fontFamily: `'${activeHeadingFont}', sans-serif`,
+                      fontSize: '19px',
                       fontWeight: 600,
                       color: colors.text,
                     }}
                   >
                     {r.criterion}
                   </div>
-                  {r.values.slice(0, headers.length - 1).map((val, vIdx) => (
-                    <div
-                      key={vIdx}
-                      style={{
-                        ...bodyStyle,
-                        color: vIdx === headers.length - 2 ? colors.text : colors.muted,
-                        fontWeight: vIdx === headers.length - 2 ? 600 : 400,
-                        fontSize: '19px',
-                      }}
-                    >
-                      {val}
-                    </div>
-                  ))}
+                  {Array.from({ length: Math.max(1, headers.length - 1) }).map((_, vIdx) => {
+                    const val = r.values[vIdx] ?? '—';
+                    return (
+                      <div
+                        key={`td-${rIdx}-${vIdx}`}
+                        contentEditable={interactive && Boolean(onUpdateElementContent)}
+                        suppressContentEditableWarning
+                        onPointerDown={(e) => {
+                          if (!interactive) return;
+                          e.stopPropagation();
+                          selectIds([el.id]);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') e.currentTarget.blur();
+                          e.stopPropagation();
+                        }}
+                        onBlur={(e) => {
+                          const txt = (e.currentTarget.textContent || '').trim();
+                          if (txt !== val) commitCell(rIdx, vIdx + 1, txt);
+                        }}
+                        className="outline-none focus:ring-2 focus:ring-[#2563EB]/60 rounded-sm cursor-text select-text"
+                        style={{
+                          ...bodyStyle,
+                          color: vIdx === headers.length - 2 ? colors.text : colors.muted,
+                          fontWeight: vIdx === headers.length - 2 ? 600 : 400,
+                          fontSize: '18px',
+                        }}
+                      >
+                        {val}
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
             </div>
@@ -2763,7 +3319,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               {el.content.stepIndex}
             </span>
             {el.content.stepDate && (
-              <span style={{ ...eyebrowStyle, fontSize: '15px' }}>{el.content.stepDate}</span>
+              <span
+                style={{ ...eyebrowStyle, fontSize: '15px' }}
+                {...editableProps(el.id, 'stepDate', el.content.stepDate)}
+              >
+                {el.content.stepDate}
+              </span>
             )}
           </div>
 
@@ -2831,7 +3392,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               {el.content.author}
             </div>
             {el.content.authorRole && (
-              <div style={{ ...bodyStyle, fontSize: '19px' }}>{el.content.authorRole}</div>
+              <div
+                style={{ ...bodyStyle, fontSize: '19px' }}
+                {...editableProps(el.id, 'authorRole', el.content.authorRole)}
+              >
+                {el.content.authorRole}
+              </div>
             )}
           </div>
         </div>
@@ -3109,7 +3675,15 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           ? { aspectRatio: `${canvasW} / ${canvasH}` }
           : undefined
       }
-      onClick={() => interactive && !isPanning && onSelectElement?.(null)}
+      onClick={() => {
+        if (!interactive || isPanning || marqueeJustFinishedRef.current) return;
+        selectIds([]);
+      }}
+      onContextMenu={(e) => {
+        if (!interactive || !onContextMenuCanvas) return;
+        e.preventDefault();
+        onContextMenuCanvas({ clientX: e.clientX, clientY: e.clientY, elementId: null });
+      }}
     >
       <div
         className={
@@ -3131,6 +3705,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         }
       >
         <div
+          ref={slideSurfaceRef}
           dir={isRtl ? 'rtl' : 'ltr'}
           style={{
             width: `${canvasW}px`,
@@ -3210,12 +3785,20 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               onClick={(e) => {
                 if (!interactive) return;
                 e.stopPropagation();
-                onSelectElement?.(el.id);
+              }}
+              onContextMenu={(e) => {
+                if (!interactive || !onContextMenuCanvas) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (!activeSelectedIds.includes(el.id)) {
+                  selectIds(resolveGroupSelectionIds(el.id, elements));
+                }
+                onContextMenuCanvas({ clientX: e.clientX, clientY: e.clientY, elementId: el.id });
               }}
               onDoubleClick={(e) => {
                 if (!interactive || !isCroppableElement(el)) return;
                 e.stopPropagation();
-                onSelectElement?.(el.id);
+                selectIds([el.id]);
                 setActiveCroppingId(el.id);
               }}
               onDragOver={(e) => {
@@ -3247,10 +3830,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 top: `${el.y}px`,
                 width: `${el.w}px`,
                 height: `${el.h}px`,
-                backgroundColor:
-                  isPhotoFrame && !isPortraitCutout && !hasFill
-                    ? palette.surfaceAlt
-                    : colors.bg,
+                backgroundColor: el.gradient
+                  ? el.gradient.stops[0]?.color || colors.bg
+                  : isPhotoFrame && !isPortraitCutout && !hasFill
+                  ? palette.surfaceAlt
+                  : colors.bg,
+                backgroundImage:
+                  el.boxMode === 'color-palette' ? undefined : buildCssGradient(el.gradient),
                 borderRadius: `${radius}px`,
                 border: borderStyle,
                 boxShadow: shadowStyle,
@@ -3271,6 +3857,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   ? `${strokeW * 2}px dashed #2563EB`
                   : isSwapTarget
                   ? `${strokeW * 1.5}px dashed #2563EB`
+                  : interactive && activeSelectedIds.length > 1 && activeSelectedIds.includes(el.id)
+                  ? `${strokeW}px solid #2563EB`
                   : isCoupled
                   ? `${strokeW}px dashed #0D9488`
                   : 'none',
@@ -3316,8 +3904,106 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           );
         })}
 
-        {/* INTERACTIVE SELECTION BOX + 8 RESIZE HANDLES OVERLAY (hidden while cropping same element) */}
-        {interactive && selectedEl && !dragGhostOffset && activeCroppingId !== selectedEl.id && (
+        {/* FLEXIBLE PAGE NUMBER OVERLAY (Per-Slide Show/Hide · Roman / Arabic) */}
+        {slide.pageNumber?.enabled && pageNumberText && (() => {
+          const pos = slide.pageNumber.position || 'bottom-right';
+          const padEdgeX = Math.max(36, Math.round(dna.margin * 0.65));
+          const padEdgeY = Math.max(24, Math.round(dna.margin * 0.42));
+          const posStyle: React.CSSProperties =
+            pos === 'bottom-left'
+              ? { left: `${padEdgeX}px`, bottom: `${padEdgeY}px` }
+              : pos === 'bottom-center'
+              ? { left: '50%', bottom: `${padEdgeY}px`, transform: 'translateX(-50%)' }
+              : pos === 'top-left'
+              ? { left: `${padEdgeX}px`, top: `${padEdgeY}px` }
+              : pos === 'top-right'
+              ? { right: `${padEdgeX}px`, top: `${padEdgeY}px` }
+              : { right: `${padEdgeX}px`, bottom: `${padEdgeY}px` };
+          return (
+            <div
+              className="pointer-events-none select-none tabular-nums"
+              style={{
+                position: 'absolute',
+                ...posStyle,
+                zIndex: 22,
+                fontFamily: `'IBM Plex Mono', '${dna.bodyFont}', sans-serif`,
+                fontSize: '20px',
+                fontWeight: 600,
+                letterSpacing: '0.04em',
+                color: palette.mutedOnBg,
+              }}
+            >
+              {pageNumberText}
+            </div>
+          );
+        })()}
+
+        {/* MARQUEE MULTI-SELECT BOX */}
+        {interactive && marqueeRect && (
+          <div
+            className="pointer-events-none"
+            style={{
+              position: 'absolute',
+              left: `${marqueeRect.x}px`,
+              top: `${marqueeRect.y}px`,
+              width: `${marqueeRect.w}px`,
+              height: `${marqueeRect.h}px`,
+              backgroundColor: 'rgba(37, 99, 235, 0.12)',
+              border: `${Math.max(1.5, Math.round(1.5 * invScale))}px solid #2563EB`,
+              zIndex: 36,
+            }}
+          />
+        )}
+
+        {/* MULTI-SELECT SHARED BOUNDING BOX OVERLAY */}
+        {interactive && activeSelectedIds.length > 1 && (() => {
+          const selEls = elements.filter((item) => activeSelectedIds.includes(item.id));
+          if (selEls.length < 2) return null;
+          const minX = Math.min(...selEls.map((e) => e.x));
+          const minY = Math.min(...selEls.map((e) => e.y));
+          const maxX = Math.max(...selEls.map((e) => e.x + e.w));
+          const maxY = Math.max(...selEls.map((e) => e.y + e.h));
+          const sharedGroupId =
+            selEls[0].groupId && selEls.every((e) => e.groupId === selEls[0].groupId)
+              ? selEls[0].groupId
+              : null;
+          return (
+            <div
+              className="pointer-events-none"
+              style={{
+                position: 'absolute',
+                left: `${minX}px`,
+                top: `${minY}px`,
+                width: `${maxX - minX}px`,
+                height: `${maxY - minY}px`,
+                border: `${strokeW}px dashed #2563EB`,
+                zIndex: 29,
+              }}
+            >
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: `${-Math.round(32 * invScale)}px`,
+                  transform: 'translateX(-50%)',
+                  backgroundColor: '#2563EB',
+                  color: '#FFFFFF',
+                  fontSize: `${Math.round(11 * invScale)}px`,
+                  padding: `${Math.round(3 * invScale)}px ${Math.round(8 * invScale)}px`,
+                  borderRadius: `${Math.round(4 * invScale)}px`,
+                  whiteSpace: 'nowrap',
+                  fontFamily: 'IBM Plex Mono, monospace',
+                  fontWeight: 600,
+                }}
+              >
+                {sharedGroupId ? `Group · ${selEls.length} objects` : `${selEls.length} selected`}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* INTERACTIVE SELECTION BOX + 8 RESIZE HANDLES OVERLAY (hidden while cropping or multi-selecting) */}
+        {interactive && selectedEl && activeSelectedIds.length === 1 && !dragGhostOffset && activeCroppingId !== selectedEl.id && (
           <div
             className="pointer-events-none"
             style={{

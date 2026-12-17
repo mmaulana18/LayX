@@ -359,6 +359,160 @@ export function downloadSampleFigmaChartSvg(): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export interface GenericChartPreset {
+  kind: Exclude<ChartKind, 'custom-svg'>;
+  label: string;
+  shortDesc: string;
+  sampleBars: ChartBarDatum[];
+}
+
+export const GENERIC_CHART_CATALOG: GenericChartPreset[] = [
+  {
+    kind: 'bar',
+    label: 'Vertical Bar',
+    shortDesc: 'Compare discrete values',
+    sampleBars: [
+      { label: 'Q1', value: 44, displayValue: '44%' },
+      { label: 'Q2', value: 62, displayValue: '62%' },
+      { label: 'Q3', value: 78, displayValue: '78%' },
+      { label: 'Q4', value: 94, displayValue: '94%' },
+    ],
+  },
+  {
+    kind: 'horizontal-bar',
+    label: 'Horizontal Bar',
+    shortDesc: 'Rank categories cleanly',
+    sampleBars: [
+      { label: 'Enterprise', value: 88, displayValue: '$8.8M' },
+      { label: 'Mid-Market', value: 64, displayValue: '$6.4M' },
+      { label: 'SMB', value: 49, displayValue: '$4.9M' },
+      { label: 'Self-Serve', value: 32, displayValue: '$3.2M' },
+    ],
+  },
+  {
+    kind: 'grouped-bar',
+    label: 'Grouped Bar',
+    shortDesc: 'Plan vs actual clusters',
+    sampleBars: [
+      { label: 'Q1', value: 52, displayValue: '52' },
+      { label: 'Q2', value: 68, displayValue: '68' },
+      { label: 'Q3', value: 81, displayValue: '81' },
+      { label: 'Q4', value: 96, displayValue: '96' },
+    ],
+  },
+  {
+    kind: 'stacked-bar',
+    label: 'Stacked Bar',
+    shortDesc: 'Part-to-whole composition',
+    sampleBars: [
+      { label: '2023', value: 58, displayValue: '58%' },
+      { label: '2024', value: 74, displayValue: '74%' },
+      { label: '2025', value: 86, displayValue: '86%' },
+      { label: '2026', value: 95, displayValue: '95%' },
+    ],
+  },
+  {
+    kind: 'line',
+    label: 'Line Chart',
+    shortDesc: 'Track trends over time',
+    sampleBars: [
+      { label: 'Jan', value: 30, displayValue: '30k' },
+      { label: 'Mar', value: 48, displayValue: '48k' },
+      { label: 'Jun', value: 67, displayValue: '67k' },
+      { label: 'Sep', value: 82, displayValue: '82k' },
+      { label: 'Dec', value: 98, displayValue: '98k' },
+    ],
+  },
+  {
+    kind: 'area',
+    label: 'Area Chart',
+    shortDesc: 'Cumulative volume growth',
+    sampleBars: [
+      { label: 'W1', value: 26, displayValue: '26%' },
+      { label: 'W2', value: 45, displayValue: '45%' },
+      { label: 'W3', value: 69, displayValue: '69%' },
+      { label: 'W4', value: 91, displayValue: '91%' },
+    ],
+  },
+  {
+    kind: 'donut',
+    label: 'Donut Chart',
+    shortDesc: 'Share with center KPI',
+    sampleBars: [
+      { label: 'Core', value: 46, displayValue: '46%' },
+      { label: 'Growth', value: 28, displayValue: '28%' },
+      { label: 'Services', value: 16, displayValue: '16%' },
+      { label: 'Other', value: 10, displayValue: '10%' },
+    ],
+  },
+  {
+    kind: 'pie',
+    label: 'Pie Chart',
+    shortDesc: 'Classic proportional split',
+    sampleBars: [
+      { label: 'North Am.', value: 42, displayValue: '42%' },
+      { label: 'Europe', value: 31, displayValue: '31%' },
+      { label: 'APAC', value: 19, displayValue: '19%' },
+      { label: 'LATAM', value: 8, displayValue: '8%' },
+    ],
+  },
+  {
+    kind: 'scatter',
+    label: 'Scatter Plot',
+    shortDesc: 'Correlation & clusters',
+    sampleBars: [
+      { label: 'A', value: 28, displayValue: '28' },
+      { label: 'B', value: 52, displayValue: '52' },
+      { label: 'C', value: 44, displayValue: '44' },
+      { label: 'D', value: 76, displayValue: '76' },
+      { label: 'E', value: 91, displayValue: '91' },
+    ],
+  },
+  {
+    kind: 'radar',
+    label: 'Radar / Spider',
+    shortDesc: 'Multi-axis capability',
+    sampleBars: [
+      { label: 'Speed', value: 92, displayValue: '92' },
+      { label: 'Design', value: 88, displayValue: '88' },
+      { label: 'Scale', value: 76, displayValue: '76' },
+      { label: 'Security', value: 84, displayValue: '84' },
+      { label: 'Support', value: 90, displayValue: '90' },
+    ],
+  },
+  {
+    kind: 'funnel',
+    label: 'Conversion Funnel',
+    shortDesc: 'Pipeline drop-off stages',
+    sampleBars: [
+      { label: 'Visitors', value: 100, displayValue: '100k' },
+      { label: 'Signups', value: 64, displayValue: '64k' },
+      { label: 'Activated', value: 41, displayValue: '41k' },
+      { label: 'Paid', value: 22, displayValue: '22k' },
+    ],
+  },
+  {
+    kind: 'waterfall',
+    label: 'Waterfall Bridge',
+    shortDesc: 'Step-by-step variance',
+    sampleBars: [
+      { label: 'Start', value: 50, displayValue: '$50M' },
+      { label: 'New', value: 24, displayValue: '+$24M' },
+      { label: 'Expand', value: 18, displayValue: '+$18M' },
+      { label: 'Churn', value: 12, displayValue: '-$12M' },
+      { label: 'End', value: 80, displayValue: '$80M' },
+    ],
+  },
+  {
+    kind: 'radial-gauge',
+    label: 'KPI Gauge',
+    shortDesc: 'Goal completion arc',
+    sampleBars: [
+      { label: 'Target Attainment', value: 84, displayValue: '84%' },
+    ],
+  },
+];
+
 /**
  * Pure vector SVG markup renderer for all native interactive chart kinds
  * (shared between SlideCanvas and Figma/PNG/PDF/HTML exporters for 1:1 fidelity).
@@ -415,6 +569,55 @@ export function buildNativeChartSvg(opts: {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%">${rows}</svg>`;
   }
 
+  if (kind === 'grouped-bar' || kind === 'stacked-bar') {
+    const padL = 20;
+    const padR = 20;
+    const padT = 30;
+    const padB = 34;
+    const plotW = Math.max(80, w - padL - padR);
+    const plotH = Math.max(60, h - padT - padB);
+    const slotW = plotW / safeBars.length;
+    const gridLines = [0, 0.5, 1]
+      .map((t) => {
+        const gy = Math.round(padT + plotH * t);
+        return `<line x1="${padL}" y1="${gy}" x2="${padL + plotW}" y2="${gy}" stroke="${border}" stroke-width="1.5" stroke-dasharray="${t === 1 ? '' : '6 6'}" opacity="0.55" />`;
+      })
+      .join('');
+
+    const cols = safeBars
+      .map((b, i) => {
+        const cx = padL + i * slotW + slotW / 2;
+        const valFrac = Math.max(0.08, Math.max(0, b.value) / maxVal);
+        const bh = Math.round(valFrac * plotH);
+        const baseline = Math.round(bh * (0.62 + ((i * 13) % 24) / 100));
+        if (kind === 'grouped-bar') {
+          const singleW = Math.max(12, Math.min(34, Math.round(slotW * 0.28)));
+          const gap = 6;
+          return [
+            `<rect x="${Math.round(cx - singleW - gap / 2)}" y="${padT + plotH - baseline}" width="${singleW}" height="${baseline}" rx="5" fill="${secondaryBar}" />`,
+            `<rect x="${Math.round(cx + gap / 2)}" y="${padT + plotH - bh}" width="${singleW}" height="${bh}" rx="5" fill="${primaryBar}" />`,
+            `<text x="${Math.round(cx + gap / 2 + singleW / 2)}" y="${padT + plotH - bh - 10}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="${textColor}">${esc(b.displayValue || String(b.value))}</text>`,
+            `<text x="${Math.round(cx)}" y="${padT + plotH + 24}" text-anchor="middle" font-family="${esc(fontFamily)}" font-size="14" fill="${mutedColor}">${esc(b.label)}</text>`,
+          ].join('');
+        }
+        // Stacked bar (3 clean tonal segments)
+        const barW = Math.max(20, Math.min(54, Math.round(slotW * 0.48)));
+        const seg1 = Math.round(bh * 0.48);
+        const seg2 = Math.round(bh * 0.30);
+        const seg3 = Math.max(4, bh - seg1 - seg2);
+        const bx = Math.round(cx - barW / 2);
+        return [
+          `<rect x="${bx}" y="${padT + plotH - seg1}" width="${barW}" height="${seg1}" rx="4" fill="${primaryBar}" />`,
+          `<rect x="${bx}" y="${padT + plotH - seg1 - seg2 - 2}" width="${barW}" height="${seg2}" rx="4" fill="${primaryBar}" fill-opacity="0.58" />`,
+          `<rect x="${bx}" y="${padT + plotH - bh - 4}" width="${barW}" height="${seg3}" rx="4" fill="${secondaryBar}" />`,
+          `<text x="${Math.round(cx)}" y="${padT + plotH - bh - 12}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="${textColor}">${esc(b.displayValue || String(b.value))}</text>`,
+          `<text x="${Math.round(cx)}" y="${padT + plotH + 24}" text-anchor="middle" font-family="${esc(fontFamily)}" font-size="14" fill="${mutedColor}">${esc(b.label)}</text>`,
+        ].join('');
+      })
+      .join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%">${gridLines}${cols}</svg>`;
+  }
+
   if (kind === 'line' || kind === 'area') {
     const padL = 24;
     const padR = 24;
@@ -448,26 +651,46 @@ export function buildNativeChartSvg(opts: {
     }<polyline points="${polyPts}" fill="none" stroke="${primaryBar}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />${dots}</svg>`;
   }
 
-  if (kind === 'donut') {
+  if (kind === 'donut' || kind === 'pie') {
     const total = Math.max(1, safeBars.reduce((acc, b) => acc + Math.max(0, b.value), 0));
     const size = Math.min(h - 16, Math.round(w * 0.48));
-    const r = Math.max(32, Math.round(size * 0.36));
-    const strokeW = Math.max(16, Math.round(r * 0.42));
+    const r = Math.max(32, Math.round(size * (kind === 'pie' ? 0.42 : 0.36)));
     const cx = Math.round(size * 0.52);
     const cy = Math.round(h * 0.5);
-    const circ = 2 * Math.PI * r;
-    const opacities = [1, 0.72, 0.48, 0.3, 0.2, 0.14];
-    let offset = 0;
+    const opacities = [1, 0.74, 0.5, 0.32, 0.2, 0.14];
 
-    const slices = safeBars
-      .map((b, i) => {
-        const frac = Math.max(0.02, Math.max(0, b.value) / total);
-        const segLen = Math.max(2, circ * frac - 3);
-        const slice = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${primaryBar}" stroke-opacity="${opacities[i % opacities.length]}" stroke-width="${strokeW}" stroke-dasharray="${segLen.toFixed(1)} ${circ.toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" />`;
-        offset += circ * frac;
-        return slice;
-      })
-      .join('');
+    let slicesXml = '';
+    if (kind === 'donut') {
+      const strokeW = Math.max(16, Math.round(r * 0.42));
+      const circ = 2 * Math.PI * r;
+      let offset = 0;
+      slicesXml = safeBars
+        .map((b, i) => {
+          const frac = Math.max(0.02, Math.max(0, b.value) / total);
+          const segLen = Math.max(2, circ * frac - 3);
+          const slice = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${primaryBar}" stroke-opacity="${opacities[i % opacities.length]}" stroke-width="${strokeW}" stroke-dasharray="${segLen.toFixed(1)} ${circ.toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" />`;
+          offset += circ * frac;
+          return slice;
+        })
+        .join('');
+    } else {
+      let startAngle = -Math.PI / 2;
+      slicesXml = safeBars
+        .map((b, i) => {
+          const frac = Math.max(0.02, Math.max(0, b.value) / total);
+          const sweep = frac * Math.PI * 2;
+          const endAngle = startAngle + sweep;
+          const x1 = cx + r * Math.cos(startAngle);
+          const y1 = cy + r * Math.sin(startAngle);
+          const x2 = cx + r * Math.cos(endAngle);
+          const y2 = cy + r * Math.sin(endAngle);
+          const largeArc = sweep > Math.PI ? 1 : 0;
+          const path = `M ${cx} ${cy} L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`;
+          startAngle = endAngle;
+          return `<path d="${path}" fill="${primaryBar}" fill-opacity="${opacities[i % opacities.length]}" stroke="${isAccentFill ? accent : '#FFFFFF'}" stroke-width="2" />`;
+        })
+        .join('');
+    }
 
     const legendX = Math.round(size + 28);
     const rowStep = Math.min(40, Math.floor((h - 24) / safeBars.length));
@@ -484,8 +707,145 @@ export function buildNativeChartSvg(opts: {
       .join('');
 
     const topDatum = safeBars[safeBars.length - 1];
-    const centerText = `<text x="${cx}" y="${cy + 6}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="${Math.round(r * 0.42)}" font-weight="700" fill="${textColor}">${esc(topDatum.displayValue || String(topDatum.value))}</text>`;
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%">${slices}${centerText}${legend}</svg>`;
+    const centerText =
+      kind === 'donut'
+        ? `<text x="${cx}" y="${cy + 6}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="${Math.round(r * 0.42)}" font-weight="700" fill="${textColor}">${esc(topDatum.displayValue || String(topDatum.value))}</text>`
+        : '';
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%">${slicesXml}${centerText}${legend}</svg>`;
+  }
+
+  if (kind === 'scatter') {
+    const padL = 28;
+    const padR = 24;
+    const padT = 26;
+    const padB = 34;
+    const plotW = Math.max(80, w - padL - padR);
+    const plotH = Math.max(60, h - padT - padB);
+    const grid = [0, 0.5, 1]
+      .map((t) => {
+        const gy = Math.round(padT + plotH * t);
+        const gx = Math.round(padL + plotW * t);
+        return (
+          `<line x1="${padL}" y1="${gy}" x2="${padL + plotW}" y2="${gy}" stroke="${border}" stroke-width="1.2" stroke-dasharray="5 5" opacity="0.55" />` +
+          `<line x1="${gx}" y1="${padT}" x2="${gx}" y2="${padT + plotH}" stroke="${border}" stroke-width="1.2" stroke-dasharray="5 5" opacity="0.35" />`
+        );
+      })
+      .join('');
+    const bubbles = safeBars
+      .map((b, i) => {
+        const xFrac = (i + 0.5) / safeBars.length;
+        const yFrac = Math.max(0.08, Math.max(0, b.value) / maxVal);
+        const cx = Math.round(padL + xFrac * plotW);
+        const cy = Math.round(padT + plotH - yFrac * plotH);
+        const rad = Math.round(10 + yFrac * 14);
+        return [
+          `<circle cx="${cx}" cy="${cy}" r="${rad}" fill="${primaryBar}" fill-opacity="0.28" stroke="${primaryBar}" stroke-width="2.5" />`,
+          `<circle cx="${cx}" cy="${cy}" r="4" fill="${primaryBar}" />`,
+          `<text x="${cx}" y="${cy - rad - 6}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="${textColor}">${esc(b.displayValue || String(b.value))}</text>`,
+          `<text x="${cx}" y="${padT + plotH + 22}" text-anchor="middle" font-family="${esc(fontFamily)}" font-size="13" fill="${mutedColor}">${esc(b.label)}</text>`,
+        ].join('');
+      })
+      .join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%">${grid}${bubbles}</svg>`;
+  }
+
+  if (kind === 'radar') {
+    const count = Math.max(3, safeBars.length);
+    const cx = Math.round(w * 0.5);
+    const cy = Math.round(h * 0.52);
+    const maxR = Math.max(36, Math.round(Math.min(w, h) * 0.34));
+    const rings = [0.33, 0.66, 1]
+      .map((ringFrac) => {
+        const pts = Array.from({ length: count }, (_, i) => {
+          const ang = -Math.PI / 2 + (i * Math.PI * 2) / count;
+          return `${(cx + maxR * ringFrac * Math.cos(ang)).toFixed(1)},${(cy + maxR * ringFrac * Math.sin(ang)).toFixed(1)}`;
+        }).join(' ');
+        return `<polygon points="${pts}" fill="none" stroke="${border}" stroke-width="1.3" opacity="0.65" />`;
+      })
+      .join('');
+    const spokes = Array.from({ length: count }, (_, i) => {
+      const ang = -Math.PI / 2 + (i * Math.PI * 2) / count;
+      const ex = cx + maxR * Math.cos(ang);
+      const ey = cy + maxR * Math.sin(ang);
+      const lx = cx + (maxR + 22) * Math.cos(ang);
+      const ly = cy + (maxR + 18) * Math.sin(ang);
+      const anchor = Math.cos(ang) > 0.25 ? 'start' : Math.cos(ang) < -0.25 ? 'end' : 'middle';
+      return (
+        `<line x1="${cx}" y1="${cy}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}" stroke="${border}" stroke-width="1.2" opacity="0.55" />` +
+        `<text x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="${anchor}" font-family="${esc(fontFamily)}" font-size="13" font-weight="600" fill="${mutedColor}">${esc(safeBars[i]?.label || '')}</text>`
+      );
+    }).join('');
+    const dataPts = Array.from({ length: count }, (_, i) => {
+      const ang = -Math.PI / 2 + (i * Math.PI * 2) / count;
+      const frac = Math.max(0.15, Math.max(0, safeBars[i]?.value || 0) / maxVal);
+      return {
+        x: cx + maxR * frac * Math.cos(ang),
+        y: cy + maxR * frac * Math.sin(ang),
+      };
+    });
+    const poly = dataPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const dots = dataPts
+      .map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.5" fill="${primaryBar}" />`)
+      .join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%">${rings}${spokes}<polygon points="${poly}" fill="${primaryBar}" fill-opacity="0.22" stroke="${primaryBar}" stroke-width="3" />${dots}</svg>`;
+  }
+
+  if (kind === 'waterfall') {
+    const padL = 20;
+    const padR = 20;
+    const padT = 30;
+    const padB = 34;
+    const plotW = Math.max(80, w - padL - padR);
+    const plotH = Math.max(60, h - padT - padB);
+    const slotW = plotW / safeBars.length;
+    const barW = Math.max(20, Math.min(54, Math.round(slotW * 0.52)));
+    let running = 0;
+    const totalPeak = Math.max(
+      maxVal,
+      safeBars.reduce((acc, b, i) => (i === safeBars.length - 1 ? Math.max(acc, b.value) : acc + b.value * 0.65), 1)
+    );
+    const items = safeBars
+      .map((b, i) => {
+        const isFirst = i === 0;
+        const isLast = i === safeBars.length - 1;
+        const isNeg = String(b.displayValue || '').trim().startsWith('-');
+        const val = Math.max(0, b.value);
+        const startYVal = isFirst || isLast ? 0 : isNeg ? Math.max(0, running - val) : running;
+        const endYVal = isFirst || isLast ? val : isNeg ? running : running + val;
+        if (!isLast) running = isNeg ? Math.max(0, running - val) : running + val;
+        const yTop = Math.round(padT + plotH - (Math.min(totalPeak, endYVal) / totalPeak) * plotH);
+        const yBot = Math.round(padT + plotH - (Math.min(totalPeak, startYVal) / totalPeak) * plotH);
+        const bh = Math.max(10, yBot - yTop);
+        const cx = Math.round(padL + i * slotW + slotW / 2);
+        const fill = isFirst || isLast ? primaryBar : isNeg ? '#EF4444' : secondaryBar;
+        return [
+          `<rect x="${Math.round(cx - barW / 2)}" y="${yTop}" width="${barW}" height="${bh}" rx="6" fill="${fill}" />`,
+          `<text x="${cx}" y="${yTop - 10}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="${textColor}">${esc(b.displayValue || String(b.value))}</text>`,
+          `<text x="${cx}" y="${padT + plotH + 24}" text-anchor="middle" font-family="${esc(fontFamily)}" font-size="13" fill="${mutedColor}">${esc(b.label)}</text>`,
+        ].join('');
+      })
+      .join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%"><line x1="${padL}" y1="${padT + plotH}" x2="${padL + plotW}" y2="${padT + plotH}" stroke="${border}" stroke-width="1.5" />${items}</svg>`;
+  }
+
+  if (kind === 'radial-gauge') {
+    const primary = safeBars[0] || { label: 'Completion', value: 84, displayValue: '84%' };
+    const pct = Math.max(0, Math.min(100, primary.value));
+    const r = Math.max(38, Math.round(Math.min(w * 0.34, h * 0.56)));
+    const cx = Math.round(w * 0.5);
+    const cy = Math.round(h * 0.68);
+    const strokeW = Math.max(14, Math.round(r * 0.24));
+    const semiCirc = Math.PI * r;
+    const fillLen = (pct / 100) * semiCirc;
+    const arcPath = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
+    return [
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" height="100%">`,
+      `<path d="${arcPath}" fill="none" stroke="${border}" stroke-opacity="0.45" stroke-width="${strokeW}" stroke-linecap="round" />`,
+      `<path d="${arcPath}" fill="none" stroke="${primaryBar}" stroke-width="${strokeW}" stroke-linecap="round" stroke-dasharray="${fillLen.toFixed(1)} ${semiCirc.toFixed(1)}" />`,
+      `<text x="${cx}" y="${cy - 12}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="${Math.round(r * 0.44)}" font-weight="700" fill="${textColor}">${esc(primary.displayValue || `${pct}%`)}</text>`,
+      `<text x="${cx}" y="${cy + 24}" text-anchor="middle" font-family="${esc(fontFamily)}" font-size="16" font-weight="500" fill="${mutedColor}">${esc(primary.label)}</text>`,
+      `</svg>`,
+    ].join('');
   }
 
   // Funnel chart

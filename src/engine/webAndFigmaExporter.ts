@@ -15,6 +15,15 @@ import { bindDataToCustomSvg, buildNativeChartSvg } from './svgChartEngine';
 import { buildFreeIconSvg } from './freeElementCatalog';
 import { prepareCustomSvgForEmbeddedFigma } from './customSvgVectorEngine';
 import { getCroppedBoxRect, hasActiveCrop } from './assetCropEngine';
+import { buildSvgGradientMarkup } from './gradientEngine';
+import {
+  computePaletteSwatchRects,
+  createDefaultPaletteBoxConfig,
+} from './colorPaletteBoxEngine';
+import {
+  computeDeckPageNumbers,
+  formatPageNumberValue,
+} from './pageNumberEngine';
 
 function escXml(str: string): string {
   return String(str)
@@ -292,12 +301,17 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
   const parts: string[] = [];
   parts.push(`<g id="${cleanLayerName(layerLabel)}">`);
 
-  // Container surface rect
-  if (bg !== 'none') {
-    const strokeAttr =
-      surfaceStyle === 'outlined' && border !== 'none'
-        ? ` stroke="${border}" stroke-width="1.5"`
-        : '';
+  // Container surface rect (Gradient or Solid)
+  const strokeAttr =
+    surfaceStyle === 'outlined' && border !== 'none'
+      ? ` stroke="${border}" stroke-width="1.5"`
+      : '';
+  if (el.gradient && el.gradient.stops && el.gradient.stops.length >= 2) {
+    const gradId = `grad_${cleanLayerName(el.id).replace(/[^a-zA-Z0-9]/g, '')}_${orderIdx}`;
+    parts.push(
+      buildSvgGradientMarkup(el.gradient, gradId, el.x, el.y, el.w, el.h, r, strokeAttr)
+    );
+  } else if (bg !== 'none') {
     parts.push(
       `<rect id="Surface" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" fill="${bg}"${strokeAttr} />`
     );
@@ -401,6 +415,112 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
       parts.push('</g>');
       return parts.join('');
     }
+  }
+
+  // Brand Guideline Color Palette Box Mode (6 layouts + automatic HEX / RGB / CMYK)
+  if (el.boxMode === 'color-palette') {
+    const cfg = el.paletteBox || createDefaultPaletteBoxConfig(palette);
+    const rects = computePaletteSwatchRects(cfg, el.x, el.y, el.w, el.h);
+    const clipId = `clip-pal-${cleanLayerName(el.id).replace(/[^a-zA-Z0-9_-]/g, '')}-${orderIdx}`;
+    parts.push(
+      `<defs><clipPath id="${clipId}"><rect x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" /></clipPath></defs>`
+    );
+    parts.push(`<g id="Color Palette Swatches" clip-path="url(#${clipId})">`);
+    rects.forEach((sw, sIdx) => {
+      const m = sw.meta;
+      const ink = sw.isCircle ? fg : m.inkColor;
+      const mutedInk = sw.isCircle ? muted : m.mutedInkColor;
+      parts.push(`<g id="Swatch ${sIdx + 1} ${m.hex}">`);
+      if (sw.isCircle) {
+        parts.push(
+          `<circle cx="${Math.round(sw.x + sw.w / 2)}" cy="${Math.round(sw.y + sw.h / 2)}" r="${Math.round(sw.w / 2)}" fill="${m.hex}" />`
+        );
+      } else {
+        parts.push(
+          `<rect x="${Math.round(sw.x)}" y="${Math.round(sw.y)}" width="${Math.round(sw.w)}" height="${Math.round(sw.h)}" rx="${Math.round(sw.rx)}" fill="${m.hex}" />`
+        );
+      }
+
+      const isRowStrip = cfg.layout === 'rows' || (cfg.layout === 'hero-accent' && sIdx > 0);
+      const anchor = sw.labelAlign === 'center' ? 'middle' : 'start';
+      const tx = sw.labelAlign === 'center' ? sw.labelX + sw.labelW / 2 : sw.labelX;
+
+      if (isRowStrip) {
+        const inlineParts: string[] = [];
+        if (cfg.showHex !== false) inlineParts.push(`HEX ${m.hexNoHash}`);
+        if (cfg.showRgb) inlineParts.push(`RGB ${m.rgb}`);
+        if (cfg.showCmyk) inlineParts.push(`CMYK ${m.cmyk}`);
+        if (inlineParts.length > 0) {
+          parts.push(
+            baseSvgTextBlock({
+              id: `Swatch Codes ${sIdx + 1}`,
+              x: tx,
+              y: sw.y + Math.max(8, sw.h / 2 - 10),
+              text: inlineParts.join('   ·   '),
+              fontFamily: 'IBM Plex Mono',
+              fontSize: Math.max(12, Math.min(16, Math.round(sw.h * 0.24))),
+              fontWeight: 600,
+              fill: ink,
+              maxWidth: sw.labelW,
+              maxLines: 1,
+              anchor,
+            })
+          );
+        }
+      } else {
+        const lines: { label: string; value: string }[] = [];
+        if (cfg.showHex !== false) lines.push({ label: 'HEX', value: m.hexNoHash });
+        if (cfg.showRgb) lines.push({ label: 'RGB', value: m.rgb });
+        if (cfg.showCmyk) lines.push({ label: 'CMYK', value: m.cmyk });
+        const compact = sw.w < 170 || sw.labelH < 120;
+        const valSize = compact ? 13 : 16;
+        const lblSize = compact ? 10 : 12;
+        const stepH = compact ? 34 : 48;
+        const blockH = lines.length * stepH;
+        let ly = sw.isCircle
+          ? sw.labelY
+          : Math.max(sw.y + 12, sw.y + sw.h - blockH - 18);
+
+        lines.forEach((entry, lIdx) => {
+          parts.push(
+            baseSvgTextBlock({
+              id: `Swatch ${sIdx + 1} ${entry.label} Label`,
+              x: tx,
+              y: ly,
+              text: entry.label,
+              fontFamily: bodyFont,
+              fontSize: lblSize,
+              fontWeight: 700,
+              fill: mutedInk,
+              maxWidth: sw.labelW,
+              maxLines: 1,
+              anchor,
+              letterSpacing: 0.8,
+            })
+          );
+          parts.push(
+            baseSvgTextBlock({
+              id: `Swatch ${sIdx + 1} ${entry.label} Value ${lIdx}`,
+              x: tx,
+              y: ly + lblSize + 4,
+              text: entry.value,
+              fontFamily: 'IBM Plex Mono',
+              fontSize: valSize,
+              fontWeight: 700,
+              fill: ink,
+              maxWidth: sw.labelW,
+              maxLines: 1,
+              anchor,
+            })
+          );
+          ly += stepH;
+        });
+      }
+      parts.push('</g>');
+    });
+    parts.push('</g>');
+    parts.push('</g>');
+    return parts.join('');
   }
 
   // Connector Rail
@@ -732,13 +852,7 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
       return parts.join('');
     }
 
-    if (
-      chartKind === 'horizontal-bar' ||
-      chartKind === 'line' ||
-      chartKind === 'area' ||
-      chartKind === 'donut' ||
-      chartKind === 'funnel'
-    ) {
+    if (chartKind !== 'bar' && chartKind !== 'custom-svg') {
       const nativeSvg = buildNativeChartSvg({
         kind: chartKind,
         bars,
@@ -900,22 +1014,44 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
     return parts.join('');
   }
 
-  // Comparison Table
+  // Comparison Table (honors tableStyle: headerFill, striped, bordered)
   if (el.role === 'comparison-table' && c.tableHeaders && c.tableRows) {
     const cols = c.tableHeaders.length;
     const colW = iw / cols;
     const rowH = Math.min(68, Math.floor(ih / (c.tableRows.length + 1)));
+    const tStyle = el.tableStyle || {
+      headerVariant: 'tinted' as const,
+      striped: true,
+      bordered: true,
+    };
+    const hdrBg =
+      tStyle.headerVariant === 'accent'
+        ? palette.accent
+        : tStyle.headerVariant === 'tinted'
+        ? palette.accentSoft
+        : 'none';
+    const hdrFg =
+      tStyle.headerVariant === 'accent'
+        ? palette.textOnAccent
+        : tStyle.headerVariant === 'tinted'
+        ? palette.textOnAccentSoft
+        : fg;
+    if (hdrBg !== 'none') {
+      parts.push(
+        `<rect id="Table Header Surface" x="${Math.round(ix)}" y="${Math.round(iy)}" width="${Math.round(iw)}" height="${Math.round(rowH)}" rx="6" fill="${hdrBg}" />`
+      );
+    }
     c.tableHeaders.forEach((h, ci) => {
       parts.push(
         svgTextBlock({
           id: `Header ${ci + 1}`,
           x: ix + ci * colW + 12,
-          y: iy + 10,
+          y: iy + Math.max(8, Math.round(rowH / 2 - 11)),
           text: h,
           fontFamily: headingFont,
           fontSize: 18,
           fontWeight: 700,
-          fill: ci === cols - 1 ? palette.accent : fg,
+          fill: tStyle.headerVariant === 'minimal' && ci === cols - 1 ? palette.accent : hdrFg,
           maxWidth: colW - 20,
           maxLines: 1,
         })
@@ -924,14 +1060,21 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
     c.tableRows.forEach((row, ri) => {
       const ry = iy + (ri + 1) * rowH;
       parts.push(`<g id="Row ${ri + 1}">`);
-      parts.push(
-        `<line id="Row Divider" x1="${Math.round(ix)}" y1="${Math.round(ry)}" x2="${Math.round(ix + iw)}" y2="${Math.round(ry)}" stroke="${palette.border}" stroke-width="1.2" />`
-      );
+      if (tStyle.striped && ri % 2 === 1) {
+        parts.push(
+          `<rect id="Row Stripe" x="${Math.round(ix)}" y="${Math.round(ry)}" width="${Math.round(iw)}" height="${Math.round(rowH)}" fill="${palette.surfaceAlt}" fill-opacity="0.55" />`
+        );
+      }
+      if (tStyle.bordered !== false) {
+        parts.push(
+          `<line id="Row Divider" x1="${Math.round(ix)}" y1="${Math.round(ry)}" x2="${Math.round(ix + iw)}" y2="${Math.round(ry)}" stroke="${palette.border}" stroke-width="1.2" />`
+        );
+      }
       parts.push(
         svgTextBlock({
           id: 'Criterion',
           x: ix + 12,
-          y: ry + 16,
+          y: ry + Math.max(10, Math.round(rowH / 2 - 10)),
           text: row.criterion,
           fontFamily: bodyFont,
           fontSize: 16,
@@ -946,7 +1089,7 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
           svgTextBlock({
             id: `Cell ${vi + 1}`,
             x: ix + (vi + 1) * colW + 12,
-            y: ry + 16,
+            y: ry + Math.max(10, Math.round(rowH / 2 - 10)),
             text: v,
             fontFamily: bodyFont,
             fontSize: 16,
@@ -1481,17 +1624,51 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
   return parts.join('');
 }
 
-function renderSlideGroupInner(slide: GeneratedSlide, slideIndex: number): string {
+function renderPageNumberSvg(
+  slide: GeneratedSlide,
+  slideW: number,
+  slideH: number,
+  pageNumberText?: string | null
+): string {
+  if (!pageNumberText) return '';
+  const pos = slide.pageNumber?.position || 'bottom-right';
+  const marginX = 56;
+  const marginY = 44;
+  const isTop = pos.startsWith('top-');
+  const isLeft = pos.endsWith('-left');
+  const isCenter = pos.endsWith('-center');
+  const x = isLeft ? marginX : isCenter ? Math.round(slideW / 2) : slideW - marginX;
+  const y = isTop ? marginY : slideH - marginY;
+  const anchor = isLeft ? 'start' : isCenter ? 'middle' : 'end';
+  return `<text id="Page Number" x="${x}" y="${y}" text-anchor="${anchor}" font-family="'IBM Plex Mono', monospace" font-size="18" font-weight="600" fill="${slide.dna.palette.mutedOnBg}" opacity="0.82">${escXml(pageNumberText)}</text>`;
+}
+
+function renderSlideGroupInner(
+  slide: GeneratedSlide,
+  slideIndex: number,
+  pageNumberText?: string | null
+): string {
   const { width: slideW, height: slideH } = getSlideDimensions(slide.dimensions);
   const bg = slide.dna.palette.background;
   const children = [...slide.elements]
     .sort((a, b) => (a.zIndex ?? (a.freeform ? 8 : 1)) - (b.zIndex ?? (b.freeform ? 8 : 1)))
     .map((el, idx) => renderElementSvg(el, slide, idx))
     .join('');
+  const resolvedPageNum =
+    pageNumberText !== undefined
+      ? pageNumberText
+      : slide.pageNumber?.enabled
+      ? `${slide.pageNumber.prefix || ''}${formatPageNumberValue(
+          slide.pageNumber.restartAt ?? slideIndex + 1,
+          slide.pageNumber.format
+        )}`
+      : null;
+  const pageNumXml = renderPageNumberSvg(slide, slideW, slideH, resolvedPageNum);
   const frameName = `Slide ${String(slideIndex + 1).padStart(2, '0')} - ${slide.name}`;
   return `<g id="${cleanLayerName(frameName)}">
     <rect id="Canvas Background" width="${slideW}" height="${slideH}" fill="${bg}" />
     ${children}
+    ${pageNumXml}
   </g>`;
 }
 
@@ -1499,11 +1676,15 @@ function renderSlideGroupInner(slide: GeneratedSlide, slideIndex: number): strin
  * Generates a single Figma-native editable SVG frame matching the slide's exact dimensions & direction.
  * Copying & pasting (Cmd/Ctrl+V) directly into Figma or Figma Slides produces editable vector & text layers.
  */
-export function renderSlideToFigmaSvg(slide: GeneratedSlide, slideIndex = 0): string {
+export function renderSlideToFigmaSvg(
+  slide: GeneratedSlide,
+  slideIndex = 0,
+  pageNumberText?: string | null
+): string {
   const { width: slideW, height: slideH } = getSlideDimensions(slide.dimensions);
   const dirAttr = slide.direction === 'rtl' ? ' direction="rtl"' : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${slideW}" height="${slideH}" viewBox="0 0 ${slideW} ${slideH}"${dirAttr} fill="none">
-  ${renderSlideGroupInner(slide, slideIndex)}
+  ${renderSlideGroupInner(slide, slideIndex, pageNumberText)}
 </svg>`;
 }
 
@@ -1512,8 +1693,10 @@ export function renderSlideToFigmaSvg(slide: GeneratedSlide, slideIndex = 0): st
  * spaced cleanly on a 2-column canvas (120px gutter) so one paste into Figma drops every editable slide.
  */
 export function renderDeckToFigmaSvg(slides: GeneratedSlide[]): string {
+  const deckPageNumbers = computeDeckPageNumbers(slides);
   if (slides.length <= 1) {
-    return renderSlideToFigmaSvg(slides[0], 0);
+    const first = slides[0];
+    return renderSlideToFigmaSvg(first, 0, first ? deckPageNumbers[first.id] : null);
   }
   const cols = slides.length <= 3 ? slides.length : 2;
   const rows = Math.ceil(slides.length / cols);
@@ -1529,7 +1712,7 @@ export function renderDeckToFigmaSvg(slides: GeneratedSlide[]): string {
       const row = Math.floor(idx / cols);
       const tx = col * (maxW + gap);
       const ty = row * (maxH + gap);
-      return `<g transform="translate(${tx}, ${ty})">${renderSlideGroupInner(slide, idx)}</g>`;
+      return `<g transform="translate(${tx}, ${ty})">${renderSlideGroupInner(slide, idx, deckPageNumbers[slide.id])}</g>`;
     })
     .join('\n  ');
 
@@ -1711,10 +1894,11 @@ export function exportSlidesToPdfPrint(
     )
     .join('\n');
 
+  const deckPageNumbers = computeDeckPageNumbers(slides);
   const pages = slides
     .map(
       (slide, idx) =>
-        `<div class="page">${renderSlideToFigmaSvg(slide, idx)}</div>`
+        `<div class="page">${renderSlideToFigmaSvg(slide, idx, deckPageNumbers[slide.id])}</div>`
     )
     .join('\n');
 
@@ -1787,11 +1971,12 @@ export function exportSlidesToHtmlDeck(
     )
     .join('\n  ');
 
+  const deckPageNumbers = computeDeckPageNumbers(slides);
   const slideSections = slides
     .map(
       (slide, idx) => `
     <section class="slide${idx === 0 ? ' active' : ''}" data-index="${idx}">
-      ${renderSlideToFigmaSvg(slide, idx)}
+      ${renderSlideToFigmaSvg(slide, idx, deckPageNumbers[slide.id])}
     </section>`
     )
     .join('\n');
