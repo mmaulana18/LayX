@@ -1928,8 +1928,23 @@ function renderSlideGroupInner(
       : null;
   const pageNumXml = renderPageNumberSvg(slide, slideW, slideH, resolvedPageNum);
   const frameName = `Slide ${String(slideIndex + 1).padStart(2, '0')} - ${slide.name}`;
+  const bgMarkup =
+    slide.dna.backgroundGradient &&
+    slide.dna.backgroundGradient.stops &&
+    slide.dna.backgroundGradient.stops.length >= 2
+      ? buildSvgGradientMarkup(
+          slide.dna.backgroundGradient,
+          `slide_bg_grad_${slideIndex}`,
+          0,
+          0,
+          slideW,
+          slideH,
+          0,
+          ''
+        )
+      : `<rect id="Canvas Background" width="${slideW}" height="${slideH}" fill="${bg}" />`;
   return `<g id="${cleanLayerName(frameName)}">
-    <rect id="Canvas Background" width="${slideW}" height="${slideH}" fill="${bg}" />
+    ${bgMarkup}
     ${children}
     ${pageNumXml}
   </g>`;

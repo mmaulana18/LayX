@@ -165,6 +165,7 @@ interface ControlPanelProps {
   onApplyPaletteColorsToSlide: (colors: string[], name?: string) => void;
   onApplyPaletteColorsToAllSlides: (colors: string[], name?: string) => void;
   onApplySavedColorToSelection: (hex: string) => void;
+  onChangeCanvasBackground: (hex: string | undefined, applyToAll?: boolean) => void;
 }
 
 const RAIL_ITEMS: {
@@ -351,6 +352,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onApplyPaletteColorsToSlide,
   onApplyPaletteColorsToAllSlides,
   onApplySavedColorToSelection,
+  onChangeCanvasBackground,
 }) => {
   // Pointsale-inspired 2-mode rail: Expanded (Icon + Label) vs Collapsed (Icon-only)
   const [railExpanded, setRailExpanded] = useState(true);
@@ -1766,6 +1768,58 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   </div>
                   <div className="text-[11px] text-fg-subtle">
                     WCAG AA/AAA · Canvas {bgContrast}:1 · Accent {accentContrast}:1
+                  </div>
+                </div>
+
+                {/* DIRECT MAIN CANVAS BACKGROUND PICKER */}
+                <div className="p-2.5 rounded-lg bg-subtle/70 border border-border space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-fg">
+                      Main Canvas Background
+                    </span>
+                    {(dna.customBackgroundHex || dna.backgroundGradient) && (
+                      <button
+                        type="button"
+                        onClick={() => onChangeCanvasBackground(undefined, false)}
+                        className="text-[10.5px] text-fg-muted hover:text-fg"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      value={
+                        /^#[0-9a-fA-F]{6}$/.test(dna.palette.background)
+                          ? dna.palette.background
+                          : '#FFFFFF'
+                      }
+                      onChange={(e) =>
+                        onChangeCanvasBackground(e.target.value.toUpperCase(), false)
+                      }
+                      className="w-8 h-8 rounded border border-border cursor-pointer shrink-0 p-0.5 bg-surface"
+                    />
+                    <input
+                      type="text"
+                      value={dna.palette.background}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        if (/^#?[0-9a-fA-F]{6}$/.test(raw)) {
+                          const norm = raw.startsWith('#') ? raw.toUpperCase() : `#${raw.toUpperCase()}`;
+                          onChangeCanvasBackground(norm, false);
+                        }
+                      }}
+                      className="flex-1 min-w-0 h-8 px-2 font-studio-mono text-[11.5px] bg-surface border border-border rounded-md text-fg focus:outline-none focus:border-select uppercase"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onChangeCanvasBackground(dna.palette.background, true)}
+                      title="Apply this background color to all pages"
+                      className="h-8 px-2 rounded-md bg-surface border border-border hover:bg-muted text-[10.5px] font-medium text-fg whitespace-nowrap shrink-0"
+                    >
+                      All Pages
+                    </button>
                   </div>
                 </div>
 

@@ -216,8 +216,28 @@ export async function exportSlidesToPptx(
     const typeScale = getModularTypeScale(slideDna.typeScale);
     const specimenActive = slide.specimenMode !== false;
 
-    // 60% dominant slide background
+    // 60% dominant slide background (Solid or Gradient)
     rawSlide.background = { color: cleanHex(palette.background) };
+    if (
+      slideDna.backgroundGradient &&
+      slideDna.backgroundGradient.stops &&
+      slideDna.backgroundGradient.stops.length >= 2
+    ) {
+      const gradBgData = renderGradientToBase64SvgDataUrl(
+        slideDna.backgroundGradient,
+        slideDims.width,
+        slideDims.height,
+        0,
+        `bg_grad_${slide.id}`
+      );
+      rawSlide.addImage({
+        data: gradBgData,
+        x: 0,
+        y: 0,
+        w: deckWIn,
+        h: deckHIn,
+      });
+    }
 
     const sortedElements = [...elements].sort(
       (a, b) => (a.zIndex ?? (a.freeform ? 8 : 1)) - (b.zIndex ?? (b.freeform ? 8 : 1))

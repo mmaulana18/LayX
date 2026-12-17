@@ -146,6 +146,8 @@ export interface PropertyInspectorProps {
   onAutoTrimElement: (id: string) => void;
   onResetElementCrop: (id: string) => void;
   onOpenChartsPanel: () => void;
+  onChangeCanvasBackground: (hex: string | undefined, applyToAll?: boolean) => void;
+  onChangeCanvasBackgroundGradient: (grad: GradientFillConfig | undefined, applyToAll?: boolean) => void;
   onPushHistory: () => void;
   onShowToast: (msg: string) => void;
 }
@@ -198,6 +200,8 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
   onAutoTrimElement,
   onResetElementCrop,
   onOpenChartsPanel,
+  onChangeCanvasBackground,
+  onChangeCanvasBackgroundGradient,
   onPushHistory,
   onShowToast,
 }) => {
@@ -205,18 +209,54 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
   const [savedJustNow, setSavedJustNow] = useState(false);
 
   if (selectedElements.length === 0) {
+    const activeBgHex = normalizeHex6(slide.dna.palette.background);
+    const activeBgGrad = slide.dna.backgroundGradient;
+    const QUICK_BG_SWATCHES = [
+      { label: 'Pure White', hex: '#FFFFFF' },
+      { label: 'Warm Paper', hex: '#FAFAF8' },
+      { label: 'Sand Stone', hex: '#F3F1EC' },
+      { label: 'Cool Mist', hex: '#F1F5F9' },
+      { label: 'Slate Ink', hex: '#18181B' },
+      { label: 'Midnight', hex: '#0B1120' },
+      { label: 'Pure Black', hex: '#000000' },
+    ];
+
+    if (viewMode === 'effects') {
+      return (
+        <aside className="w-[272px] shrink-0 bg-raised border-l border-border flex flex-col h-full select-none z-20">
+          <div className="h-10 px-3.5 border-b border-border flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-fg-muted" />
+              <span className="text-[12px] font-semibold text-fg">Effects &amp; Stroke</span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              title="Hide Panel"
+              className="h-6 w-6 rounded flex items-center justify-center text-fg-subtle hover:text-fg hover:bg-subtle"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
+            <div className="w-9 h-9 rounded-lg bg-subtle border border-border flex items-center justify-center text-fg-subtle">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <p className="text-[12px] font-medium text-fg">No object selected</p>
+            <p className="text-[11px] text-fg-subtle leading-relaxed">
+              Select any box, photo, swatch, or text on the canvas to apply Drop Shadow, Inner Shadow, Blur, or Border Stroke.
+            </p>
+          </div>
+        </aside>
+      );
+    }
+
     return (
       <aside className="w-[272px] shrink-0 bg-raised border-l border-border flex flex-col h-full select-none z-20">
         <div className="h-10 px-3.5 border-b border-border flex items-center justify-between shrink-0">
           <div className="flex items-center gap-1.5">
-            {viewMode === 'effects' ? (
-              <Sparkles className="w-3.5 h-3.5 text-fg-muted" />
-            ) : (
-              <Layers className="w-3.5 h-3.5 text-fg-muted" />
-            )}
-            <span className="text-[12px] font-semibold text-fg">
-              {viewMode === 'effects' ? 'Effects & Stroke' : 'Properties'}
-            </span>
+            <Palette className="w-3.5 h-3.5 text-fg-muted" />
+            <span className="text-[12px] font-semibold text-fg">Canvas Background</span>
           </div>
           <button
             type="button"
@@ -227,20 +267,241 @@ export const PropertyInspector: React.FC<PropertyInspectorProps> = ({
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-2">
-          <div className="w-9 h-9 rounded-lg bg-subtle border border-border flex items-center justify-center text-fg-subtle">
-            {viewMode === 'effects' ? (
-              <Sparkles className="w-4 h-4" />
-            ) : (
-              <Square className="w-4 h-4" />
-            )}
+
+        <div className="flex-1 overflow-y-auto divide-y divide-border">
+          {/* Main Background Color & Gradient */}
+          <div className="p-3.5 space-y-3">
+            <SectionLabel
+              title="Slide Background"
+              right={
+                slide.dna.customBackgroundHex || activeBgGrad ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeCanvasBackground(undefined, false);
+                      onChangeCanvasBackgroundGradient(undefined, false);
+                    }}
+                    className="text-[10.5px] text-fg-muted hover:text-fg"
+                  >
+                    Reset
+                  </button>
+                ) : undefined
+              }
+            />
+
+            {/* Color Picker + Editable HEX */}
+            <div className="flex items-center gap-1.5">
+              <label
+                title="Pick main canvas background color"
+                className="h-8 w-8 rounded-md border border-border bg-subtle flex items-center justify-center cursor-pointer overflow-hidden shrink-0"
+              >
+                <input
+                  type="color"
+                  value={activeBgHex}
+                  onFocus={onPushHistory}
+                  onChange={(e) => onChangeCanvasBackground(e.target.value.toUpperCase(), false)}
+                  className="w-8 h-8 border-0 bg-transparent cursor-pointer p-0"
+                />
+              </label>
+              <input
+                type="text"
+                value={activeBgHex}
+                onChange={(e) => {
+                  const raw = e.target.value.trim();
+                  if (/^#?[0-9A-Fa-f]{6}$/.test(raw)) {
+                    onChangeCanvasBackground(normalizeHex6(raw), false);
+                  }
+                }}
+                className="flex-1 h-8 px-2.5 rounded-md bg-subtle border border-border font-studio-mono text-[11.5px] font-semibold text-fg outline-none uppercase"
+              />
+            </div>
+
+            {/* Quick Neutral / Paper / Dark Swatches */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {QUICK_BG_SWATCHES.map((sw) => (
+                <button
+                  key={sw.hex}
+                  type="button"
+                  title={`${sw.label} (${sw.hex})`}
+                  onClick={() => onChangeCanvasBackground(sw.hex, false)}
+                  className={`h-6 w-6 rounded-md border transition-transform hover:scale-110 ${
+                    !activeBgGrad && activeBgHex === sw.hex
+                      ? 'border-select ring-1 ring-select'
+                      : 'border-border'
+                  }`}
+                  style={{ backgroundColor: sw.hex }}
+                />
+              ))}
+            </div>
+
+            {/* Solid / Linear / Radial / Mesh Gradient */}
+            <div className="space-y-2 pt-1">
+              <div className="text-[10.5px] text-fg-subtle">Fill Mode</div>
+              <div className="grid grid-cols-4 gap-1">
+                {(['solid', 'linear', 'radial', 'mesh'] as const).map((kindOpt) => {
+                  const active = kindOpt === 'solid' ? !activeBgGrad : activeBgGrad?.kind === kindOpt;
+                  return (
+                    <button
+                      key={kindOpt}
+                      type="button"
+                      onClick={() => {
+                        if (kindOpt === 'solid') {
+                          onChangeCanvasBackgroundGradient(undefined, false);
+                          return;
+                        }
+                        const base =
+                          activeBgGrad || createDefaultGradient(slide.dna.palette.accent);
+                        const nextStops =
+                          kindOpt === 'mesh' && base.stops.length < 4
+                            ? [
+                                { color: activeBgHex, pos: 0 },
+                                { color: slide.dna.palette.accentSoft, pos: 35 },
+                                { color: slide.dna.palette.accent, pos: 70 },
+                                { color: slide.dna.palette.surface, pos: 100 },
+                              ]
+                            : base.stops;
+                        onChangeCanvasBackgroundGradient(
+                          { ...base, kind: kindOpt as GradientKind, stops: nextStops },
+                          false
+                        );
+                      }}
+                      className={`h-6.5 rounded text-[10.5px] font-medium capitalize border transition-colors ${
+                        active
+                          ? 'bg-surface border-fg text-fg'
+                          : 'bg-subtle border-border text-fg-muted hover:text-fg'
+                      }`}
+                    >
+                      {kindOpt}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeBgGrad && (
+                <div className="space-y-2 pt-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1">
+                      {activeBgGrad.stops.map((st, sIdx) => (
+                        <label
+                          key={sIdx}
+                          title={`Stop ${sIdx + 1}: ${st.color}`}
+                          className="h-6.5 w-6.5 rounded border border-border bg-subtle flex items-center justify-center cursor-pointer overflow-hidden"
+                        >
+                          <input
+                            type="color"
+                            value={normalizeHex6(st.color)}
+                            onChange={(e) => {
+                              const nextStops = activeBgGrad.stops.map((item, idx) =>
+                                idx === sIdx
+                                  ? { ...item, color: e.target.value.toUpperCase() }
+                                  : item
+                              );
+                              onChangeCanvasBackgroundGradient(
+                                { ...activeBgGrad, stops: nextStops },
+                                false
+                              );
+                            }}
+                            className="w-5.5 h-5.5 border-0 bg-transparent cursor-pointer p-0"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    {activeBgGrad.kind === 'linear' && (
+                      <label className="flex items-center gap-1 px-1.5 h-6.5 rounded bg-subtle border border-border font-studio-mono text-[10.5px]">
+                        <input
+                          type="number"
+                          min={0}
+                          max={360}
+                          step={15}
+                          value={activeBgGrad.angle}
+                          onChange={(e) =>
+                            onChangeCanvasBackgroundGradient(
+                              {
+                                ...activeBgGrad,
+                                angle: ((Number(e.target.value) || 0) + 360) % 360,
+                              },
+                              false
+                            )
+                          }
+                          className="w-8 bg-transparent text-fg outline-none tabular-nums"
+                        />
+                        <span className="text-fg-subtle">°</span>
+                      </label>
+                    )}
+                  </div>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const preset = GRADIENT_PRESETS.find((p) => p.id === e.target.value);
+                      if (preset) {
+                        onChangeCanvasBackgroundGradient(
+                          structuredClone(preset.config) as GradientFillConfig,
+                          false
+                        );
+                      }
+                    }}
+                    className="w-full h-7 px-2 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
+                  >
+                    <option value="">Gradient Presets…</option>
+                    {GRADIENT_PRESETS.map((gp) => (
+                      <option key={gp.id} value={gp.id}>
+                        {gp.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* Apply Background to All Pages */}
+            <button
+              type="button"
+              onClick={() => {
+                if (activeBgGrad) {
+                  onChangeCanvasBackgroundGradient(activeBgGrad, true);
+                } else {
+                  onChangeCanvasBackground(activeBgHex, true);
+                }
+              }}
+              className="w-full h-7.5 rounded bg-select-soft text-select-text hover:opacity-90 text-[11px] font-semibold flex items-center justify-center gap-1.5"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>Apply Background to All Pages</span>
+            </button>
           </div>
-          <p className="text-[12px] font-medium text-fg">No object selected</p>
-          <p className="text-[11px] text-fg-subtle leading-relaxed">
-            {viewMode === 'effects'
-              ? 'Select any box, photo, swatch, or text on the canvas to apply Drop Shadow, Inner Shadow, Blur, or Border Stroke.'
-              : 'Click any element on the canvas to inspect layout, fill, typography, or container modes.'}
-          </p>
+
+          {/* Saved Brand Palettes Chips for Canvas Background */}
+          {savedPalettes.length > 0 && (
+            <div className="p-3.5 space-y-2">
+              <SectionLabel title="Saved Brand Palettes" />
+              <div className="space-y-2">
+                {savedPalettes.map((pal) => (
+                  <div key={pal.id} className="space-y-1">
+                    <div className="text-[10.5px] text-fg-muted truncate">{pal.name}</div>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {pal.colors.map((hex, cIdx) => {
+                        const norm = normalizeHex6(hex);
+                        return (
+                          <button
+                            key={`${pal.id}-${cIdx}`}
+                            type="button"
+                            onClick={() => onChangeCanvasBackground(norm, false)}
+                            title={`Set canvas background to ${norm}`}
+                            className="h-5.5 w-5.5 rounded border border-border hover:scale-110 transition-transform shrink-0"
+                            style={{ backgroundColor: norm }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="p-3.5 text-[11px] text-fg-subtle leading-relaxed">
+            Click any box, text, photo, or swatch on the canvas to inspect its individual layout, fill, typography, and effects.
+          </div>
         </div>
       </aside>
     );

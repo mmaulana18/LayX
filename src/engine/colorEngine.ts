@@ -871,14 +871,39 @@ export function buildCustomBrandPalette(
   });
 }
 
+/**
+ * Applies a user-chosen HEX directly to the 60% main canvas background
+ * while recalculating WCAG-verified primary/muted foreground ink on that background.
+ */
+export function applyCustomBackgroundToPalette(
+  base: PaletteTokens,
+  customBgHex?: string
+): PaletteTokens {
+  if (!customBgHex || !/^#?[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(customBgHex.trim())) {
+    return base;
+  }
+  const bg = normalizeHex(customBgHex.trim());
+  const bgText = computeReadableInk(bg);
+  const bgHsl = rgbToHsl(hexToRgb(bg));
+  return {
+    ...base,
+    background: bg,
+    isDark: bgHsl.l < 46,
+    textOnBg: bgText.primary,
+    mutedOnBg: bgText.muted,
+  };
+}
+
 export function resolvePalette(
   colorMode: ColorMode,
   aesthetic: AestheticStyle,
   paletteIndex: number,
-  customBrandHex: string[]
+  customBrandHex: string[],
+  customBackgroundHex?: string
 ): PaletteTokens {
-  if (colorMode === 'custom') {
-    return buildCustomBrandPalette(customBrandHex, aesthetic);
-  }
-  return buildAutoPalette(aesthetic, paletteIndex);
+  const base =
+    colorMode === 'custom'
+      ? buildCustomBrandPalette(customBrandHex, aesthetic)
+      : buildAutoPalette(aesthetic, paletteIndex);
+  return customBackgroundHex ? applyCustomBackgroundToPalette(base, customBackgroundHex) : base;
 }

@@ -4259,6 +4259,9 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             transform: `scale(${effectiveScale})`,
             transformOrigin: 'top left',
             backgroundColor: palette.background,
+            backgroundImage: slide.dna.backgroundGradient
+              ? buildCssGradient(slide.dna.backgroundGradient)
+              : undefined,
             position: 'absolute',
             top: 0,
             left: 0,

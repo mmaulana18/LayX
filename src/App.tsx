@@ -83,6 +83,7 @@ import {
   ElementFillType,
   FocalPreference,
   GeneratedSlide,
+  GradientFillConfig,
   LayoutElement,
   LayoutLocks,
   LayoutStructure,
@@ -96,10 +97,12 @@ import {
 } from './types/layout';
 import { createDefaultContextSpec } from './engine/contentBank';
 import {
+  applyCustomBackgroundToPalette,
   getAutoPaletteCount,
   resolvePalette,
   WORLD_STYLE_PRESETS,
 } from './engine/colorEngine';
+import { buildCssGradient } from './engine/gradientEngine';
 import { GOOGLE_FONTS_CATALOG, loadAnyGoogleFont } from './engine/googleFontsCatalog';
 import { CURATED_FONT_PAIRINGS } from './engine/typographyEngine';
 import { removeImageBackground } from './engine/bgRemovalEngine';
@@ -518,6 +521,8 @@ export default function App() {
           nextDNA = {
             ...nextDNA,
             paletteIndex: nextIdx,
+            customBackgroundHex: undefined,
+            backgroundGradient: undefined,
             palette: resolvePalette('auto', nextDNA.aesthetic, nextIdx, nextDNA.customBrandHex),
           };
         } else if (!locks.dna) {
@@ -527,7 +532,8 @@ export default function App() {
               nextDNA.colorMode,
               nextDNA.aesthetic,
               nextDNA.paletteIndex,
-              nextDNA.customBrandHex
+              nextDNA.customBrandHex,
+              nextDNA.customBackgroundHex
             ),
           };
         }
@@ -615,12 +621,23 @@ export default function App() {
     (patch: Partial<VisualDNA>) => {
       pushHistory();
       const base = activeSlide.overrideDNA ? activeSlide.dna : deckDNA;
-      const merged: VisualDNA = { ...base, ...patch };
+      const paletteChoiceChanged =
+        patch.paletteIndex !== undefined ||
+        patch.aesthetic !== undefined ||
+        patch.colorMode !== undefined;
+      const merged: VisualDNA = {
+        ...base,
+        ...patch,
+        ...(paletteChoiceChanged && patch.customBackgroundHex === undefined
+          ? { customBackgroundHex: undefined, backgroundGradient: undefined }
+          : {}),
+      };
       merged.palette = resolvePalette(
         merged.colorMode,
         merged.aesthetic,
         merged.paletteIndex,
-        merged.customBrandHex
+        merged.customBrandHex,
+        merged.customBackgroundHex
       );
 
       const geometryChanged = patch.margin !== undefined || patch.gutter !== undefined;
@@ -730,8 +747,150 @@ export default function App() {
     const cur = activeSlide.dna;
     const total = getAutoPaletteCount(cur.aesthetic);
     const nextIdx = (cur.paletteIndex + 1) % total;
-    handleChangeDNA({ colorMode: 'auto', paletteIndex: nextIdx });
+    handleChangeDNA({
+      colorMode: 'auto',
+      paletteIndex: nextIdx,
+      customBackgroundHex: undefined,
+      backgroundGradient: undefined,
+    });
   }, [activeSlide.dna, handleChangeDNA]);
+
+  const handleChangeCanvasBackground = useCallback(
+    (hex: string | undefined, applyToAll = false) => {
+      pushHistory();
+      const applyBgToDNA = (dna: VisualDNA): VisualDNA => {
+        if (!hex) {
+          const resetPalette = resolvePalette(
+            dna.colorMode,
+            dna.aesthetic,
+            dna.paletteIndex,
+            dna.customBrandHex
+          );
+          return {
+            ...dna,
+            customBackgroundHex: undefined,
+            backgroundGradient: undefined,
+            palette: resetPalette,
+          };
+        }
+        const norm = normalizeHex6(hex);
+        return {
+          ...dna,
+          customBackgroundHex: norm,
+          backgroundGradient: undefined,
+          palette: applyCustomBackgroundToPalette(dna.palette, norm),
+        };
+      };
+
+      if (applyToAll) {
+        const nextDeck = applyBgToDNA(deckDNA);
+        setDeckDNA(nextDeck);
+        setSlides((prev) =>
+          prev.map((s) => ({
+            ...s,
+            dna: structuredClone(applyBgToDNA(s.dna)),
+          }))
+        );
+        showToast(
+          hex
+            ? `Applied canvas background ${normalizeHex6(hex)} to all ${slides.length} pages`
+            : 'Reset canvas background on all pages'
+        );
+        return;
+      }
+
+      const nextActiveDNA = applyBgToDNA(activeSlide.dna);
+      const shouldSyncDeck = !activeSlide.overrideDNA && slides.length === 1;
+      if (shouldSyncDeck) {
+        setDeckDNA(nextActiveDNA);
+      }
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id
+            ? {
+                ...s,
+                overrideDNA: slides.length > 1 ? true : s.overrideDNA,
+                dna: structuredClone(nextActiveDNA),
+              }
+            : s
+        )
+      );
+    },
+    [
+      activeSlide.dna,
+      activeSlide.id,
+      activeSlide.overrideDNA,
+      deckDNA,
+      pushHistory,
+      showToast,
+      slides.length,
+    ]
+  );
+
+  const handleChangeCanvasBackgroundGradient = useCallback(
+    (grad: GradientFillConfig | undefined, applyToAll = false) => {
+      pushHistory();
+      const applyGradToDNA = (dna: VisualDNA): VisualDNA => {
+        if (!grad) {
+          return {
+            ...dna,
+            backgroundGradient: undefined,
+          };
+        }
+        const anchorHex = grad.stops[0]?.color
+          ? normalizeHex6(grad.stops[0].color)
+          : dna.palette.background;
+        return {
+          ...dna,
+          backgroundGradient: structuredClone(grad),
+          palette: applyCustomBackgroundToPalette(dna.palette, anchorHex),
+        };
+      };
+
+      if (applyToAll) {
+        const nextDeck = applyGradToDNA(deckDNA);
+        setDeckDNA(nextDeck);
+        setSlides((prev) =>
+          prev.map((s) => ({
+            ...s,
+            dna: structuredClone(applyGradToDNA(s.dna)),
+          }))
+        );
+        showToast(
+          grad
+            ? `Applied canvas gradient to all ${slides.length} pages`
+            : 'Cleared canvas gradient on all pages'
+        );
+        return;
+      }
+
+      const nextActiveDNA = applyGradToDNA(activeSlide.dna);
+      const shouldSyncDeck = !activeSlide.overrideDNA && slides.length === 1;
+      if (shouldSyncDeck) {
+        setDeckDNA(nextActiveDNA);
+      }
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id
+            ? {
+                ...s,
+                overrideDNA: slides.length > 1 ? true : s.overrideDNA,
+                dna: structuredClone(nextActiveDNA),
+              }
+            : s
+        )
+      );
+    },
+    [
+      activeSlide.dna,
+      activeSlide.id,
+      activeSlide.overrideDNA,
+      deckDNA,
+      pushHistory,
+      showToast,
+      slides.length,
+    ]
+  );
 
   const handleToggleOverrideDNA = useCallback(
     (override: boolean) => {
@@ -2070,6 +2229,8 @@ export default function App() {
         ...activeSlide.dna,
         colorMode: 'custom',
         customBrandHex: colors.slice(0, 3).map((c) => normalizeHex6(c)),
+        customBackgroundHex: derivedPalette.background,
+        backgroundGradient: undefined,
         palette: derivedPalette,
       };
       setSlides((prev) =>
@@ -2093,6 +2254,8 @@ export default function App() {
         ...deckDNA,
         colorMode: 'custom',
         customBrandHex: colors.slice(0, 3).map((c) => normalizeHex6(c)),
+        customBackgroundHex: derivedPalette.background,
+        backgroundGradient: undefined,
         palette: derivedPalette,
       };
       setDeckDNA(nextDeckDNA);
@@ -2111,7 +2274,8 @@ export default function App() {
   const handleApplySavedColorToSelection = useCallback(
     (hex: string) => {
       if (selectedElementIds.length === 0) {
-        showToast('Select an object on the canvas first to apply a color');
+        handleChangeCanvasBackground(hex, false);
+        showToast(`Canvas background set to ${normalizeHex6(hex)}`);
         return;
       }
       const norm = normalizeHex6(hex);
@@ -2156,7 +2320,7 @@ export default function App() {
       );
       showToast(`Applied ${norm} to selection`);
     },
-    [activeSlide.id, pushHistory, selectedElementIds, showToast]
+    [activeSlide.id, handleChangeCanvasBackground, pushHistory, selectedElementIds, showToast]
   );
 
   const handleDetachElementLayers = useCallback(
@@ -3578,6 +3742,7 @@ export default function App() {
             onChangeFocal={(f) => regenerateActiveSlide({ focalPreference: f })}
             onChangeContextSpec={handleChangeContextSpec}
             onChangeDNA={handleChangeDNA}
+            onChangeCanvasBackground={handleChangeCanvasBackground}
             onShuffleColors={handleShuffleColors}
             onToggleLock={(k) => setLocks((prev) => ({ ...prev, [k]: !prev[k] }))}
             onToggleOverrideDNA={handleToggleOverrideDNA}
@@ -3893,6 +4058,37 @@ export default function App() {
                     >
                       {formatDimensionsLabel(activeDims)} · {(activeSlide.direction || 'ltr').toUpperCase()}
                     </button>
+                    <span aria-hidden="true">·</span>
+                    <label
+                      title="Change Main Canvas Background Color"
+                      className="h-6.5 px-1.5 rounded bg-subtle border border-border hover:border-fg flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                    >
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-fg-subtle">
+                        BG
+                      </span>
+                      <span
+                        className="w-3.5 h-3.5 rounded-sm border border-black/15 shrink-0"
+                        style={{
+                          backgroundColor: activeSlide.dna.palette.background,
+                          backgroundImage: activeSlide.dna.backgroundGradient
+                            ? buildCssGradient(activeSlide.dna.backgroundGradient)
+                            : undefined,
+                        }}
+                      />
+                      <span className="font-studio-mono text-[10.5px] font-medium text-fg">
+                        {activeSlide.dna.backgroundGradient
+                          ? 'GRAD'
+                          : activeSlide.dna.palette.background.toUpperCase()}
+                      </span>
+                      <input
+                        type="color"
+                        value={normalizeHex6(activeSlide.dna.palette.background)}
+                        onChange={(e) =>
+                          handleChangeCanvasBackground(e.target.value.toUpperCase(), false)
+                        }
+                        className="sr-only"
+                      />
+                    </label>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -4227,6 +4423,8 @@ export default function App() {
                   onSaveColorPalette={handleSaveColorPalette}
                   onApplyPaletteColorsToSlide={handleApplyPaletteColorsToSlide}
                   onApplyPaletteColorsToAllSlides={handleApplyPaletteColorsToAllSlides}
+                  onChangeCanvasBackground={handleChangeCanvasBackground}
+                  onChangeCanvasBackgroundGradient={handleChangeCanvasBackgroundGradient}
                   onDetachElementText={handleDetachElementText}
                   onDetachElementLayers={handleDetachElementLayers}
                   onSplitElement={handleSplitElement}

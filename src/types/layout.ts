@@ -294,6 +294,10 @@ export interface VisualDNA {
   customBrandHex: string[]; // 1 to 3 HEX codes
   paletteIndex: number;
   palette: PaletteTokens;
+  /** Optional direct override for the main 60% slide canvas background color */
+  customBackgroundHex?: string;
+  /** Optional gradient fill for the main slide canvas background */
+  backgroundGradient?: GradientFillConfig;
   headingFont: string;
   bodyFont: string;
   typeScale: TypeScaleRatio;
