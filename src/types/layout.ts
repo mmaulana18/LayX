@@ -114,7 +114,8 @@ export type ElementRole =
   | 'brand-type'
   | 'brand-grid'
   | 'divider-numeral'
-  | 'free-icon';
+  | 'free-icon'
+  | 'custom-svg';
 
 export type TimelineTopology =
   | 'auto'
@@ -363,6 +364,22 @@ export interface GeometricShapePrimitive {
   opacity: number;
 }
 
+export interface CustomSvgVectorAsset {
+  name: string;
+  /** Sanitized, normalized raw SVG markup */
+  svgMarkup: string;
+  /** Natural width/height aspect ratio extracted from viewBox */
+  aspectRatio: number;
+  /** Unique visible hex colors detected in the SVG (sorted by prominence) */
+  detectedColors: string[];
+  /** Total unique visible color count detected in the SVG */
+  totalColorCount: number;
+  /** True when totalColorCount <= 5 (6+ colors locks color editing) */
+  colorEditable: boolean;
+  /** Original normalized #RRGGBB -> customized #RRGGBB */
+  colorMap: Record<string, string>;
+}
+
 export interface ElementContent {
   eyebrow?: string;
   title?: string;
@@ -395,6 +412,8 @@ export interface ElementContent {
   bgRemoveTolerance?: number;
   /** Freely inserted vector icon identifier */
   freeIconId?: string;
+  /** User-uploaded SVG vector asset (color-editable when <= 5 unique colors; locked when 6+) */
+  customSvgVector?: CustomSvgVectorAsset;
   /** Editorial display band treatment for bespoke typographic cover elements */
   displayBand?: 'ribbon' | 'lead' | 'minimal-tag';
   primitives?: GeometricShapePrimitive[];

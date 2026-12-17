@@ -57,6 +57,7 @@ import {
   CanvasDimensions,
   CanvasMode,
   ContextSpec,
+  CustomSvgVectorAsset,
   ElementContent,
   ElementFillType,
   FocalPreference,
@@ -80,6 +81,7 @@ import { CURATED_FONT_PAIRINGS } from './engine/typographyEngine';
 import { GOOGLE_FONTS_CATALOG, loadAnyGoogleFont } from './engine/googleFontsCatalog';
 import { removeImageBackground } from './engine/bgRemovalEngine';
 import { FREE_ICON_CATALOG, buildFreeIconSvg } from './engine/freeElementCatalog';
+import { MAX_EDITABLE_SVG_COLORS, parseUploadedSvgVector } from './engine/customSvgVectorEngine';
 import { buildIllustrationPrimitives } from './engine/contentBank';
 import { resolveElementSurfaceHex } from './engine/colorSpecimenEngine';
 import {
@@ -980,8 +982,13 @@ export default function App() {
 
   const handleInsertFreeElement = useCallback(
     (
-      kind: 'photo' | 'icon' | 'illustration' | 'text' | 'shape',
-      opts?: { iconId?: string; imageDataUrl?: string; fileName?: string }
+      kind: 'photo' | 'icon' | 'illustration' | 'text' | 'shape' | 'svg',
+      opts?: {
+        iconId?: string;
+        imageDataUrl?: string;
+        fileName?: string;
+        svgAsset?: CustomSvgVectorAsset;
+      }
     ) => {
       pushHistory();
       const dims = getSlideDimensions(activeSlide.dimensions);
@@ -991,7 +998,35 @@ export default function App() {
       const id = `free-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
 
       let newEl: LayoutElement;
-      if (kind === 'photo') {
+      if (kind === 'svg' && opts?.svgAsset) {
+        const asset = opts.svgAsset;
+        const baseSpan = Math.round(Math.min(dims.width, dims.height) * 0.28);
+        const w =
+          asset.aspectRatio >= 1
+            ? Math.min(Math.round(dims.width * 0.48), Math.round(baseSpan * asset.aspectRatio))
+            : Math.max(120, Math.round(baseSpan * asset.aspectRatio));
+        const h =
+          asset.aspectRatio >= 1
+            ? Math.max(120, Math.round(w / asset.aspectRatio))
+            : Math.min(Math.round(dims.height * 0.52), baseSpan);
+        newEl = {
+          id,
+          role: 'custom-svg',
+          freeform: true,
+          zIndex: nextZ,
+          tier: 'secondary',
+          hierarchyTag: asset.colorEditable ? 'Free · Editable SVG' : 'Free · SVG Vector',
+          weightScore: 1.5,
+          x: Math.round((dims.width - w) / 2) + offsetJitter,
+          y: Math.round((dims.height - h) / 2) + offsetJitter,
+          w,
+          h,
+          fillType: 'none',
+          content: {
+            customSvgVector: asset,
+          },
+        };
+      } else if (kind === 'photo') {
         const w = Math.round(dims.width * 0.28);
         const h = Math.round(dims.height * 0.42);
         newEl = {
@@ -1109,9 +1144,94 @@ export default function App() {
       );
       setSelectedElementId(newEl.id);
       setInsertMenuOpen(false);
-      showToast(`Added free ${kind} — drag & resize anywhere on canvas`);
+      if (kind === 'svg' && opts?.svgAsset) {
+        const asset = opts.svgAsset;
+        if (asset.colorEditable) {
+          showToast(
+            `Inserted editable SVG "${asset.name}" (${asset.totalColorCount} color${asset.totalColorCount > 1 ? 's' : ''} editable)`
+          );
+        } else if (asset.totalColorCount > MAX_EDITABLE_SVG_COLORS) {
+          showToast(
+            `Inserted SVG "${asset.name}" (${asset.totalColorCount} colors — color edit locked, max ${MAX_EDITABLE_SVG_COLORS})`
+          );
+        } else {
+          showToast(`Inserted SVG "${asset.name}"`);
+        }
+      } else {
+        showToast(`Added free ${kind} — drag & resize anywhere on canvas`);
+      }
     },
     [activeSlide.dimensions, activeSlide.elements, activeSlide.id, pushHistory, showToast]
+  );
+
+  const handleUploadSvgFile = useCallback(
+    async (file: File, replaceElementId?: string) => {
+      try {
+        const rawText = await file.text();
+        const parsed = parseUploadedSvgVector(rawText, file.name);
+        if (!parsed) {
+          showToast(`Could not read "${file.name}" as a valid SVG vector`);
+          return;
+        }
+        if (replaceElementId) {
+          handleUpdateElementContent(replaceElementId, {
+            customSvgVector: parsed,
+          });
+          if (parsed.colorEditable) {
+            showToast(
+              `Replaced SVG "${parsed.name}" (${parsed.totalColorCount} color${parsed.totalColorCount > 1 ? 's' : ''} editable)`
+            );
+          } else {
+            showToast(
+              `Replaced SVG "${parsed.name}" (${parsed.totalColorCount} colors — color edit locked, max ${MAX_EDITABLE_SVG_COLORS})`
+            );
+          }
+          return;
+        }
+        handleInsertFreeElement('svg', { svgAsset: parsed });
+      } catch {
+        showToast(`Failed to read SVG file "${file.name}"`);
+      }
+    },
+    [handleInsertFreeElement, handleUpdateElementContent, showToast]
+  );
+
+  const handleUpdateSvgVectorColor = useCallback(
+    (elementId: string, originalHex: string, nextHex: string) => {
+      const target = activeSlide.elements.find((e) => e.id === elementId);
+      const asset = target?.content.customSvgVector;
+      if (!asset || !asset.colorEditable) return;
+      handleUpdateElementContent(elementId, {
+        customSvgVector: {
+          ...asset,
+          colorMap: {
+            ...asset.colorMap,
+            [originalHex]: nextHex.toUpperCase(),
+          },
+        },
+      });
+    },
+    [activeSlide.elements, handleUpdateElementContent]
+  );
+
+  const handleResetSvgVectorColors = useCallback(
+    (elementId: string) => {
+      const target = activeSlide.elements.find((e) => e.id === elementId);
+      const asset = target?.content.customSvgVector;
+      if (!asset || !asset.colorEditable) return;
+      const resetMap: Record<string, string> = {};
+      asset.detectedColors.forEach((hex) => {
+        resetMap[hex] = hex;
+      });
+      handleUpdateElementContent(elementId, {
+        customSvgVector: {
+          ...asset,
+          colorMap: resetMap,
+        },
+      });
+      showToast('Restored original SVG vector colors');
+    },
+    [activeSlide.elements, handleUpdateElementContent, showToast]
   );
 
   const handleRunRemoveBg = useCallback(
@@ -2162,6 +2282,7 @@ export default function App() {
                   </div>
 
                   {/* Center: Font · Size · Case · Weight · Track · Lead · Align · Radius */}
+                  {selectedElement.role !== 'custom-svg' && selectedElement.role !== 'free-icon' && (
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <select
                       value={selectedElement.headingFontOverride || ''}
@@ -2471,11 +2592,14 @@ export default function App() {
                       />
                     </label>
                   </div>
+                  )}
 
                   {/* Right: Shape vs Photo Frame + Photo controls + Fill + Dup/Delete + Deselect */}
                   <div className="flex items-center gap-1 shrink-0">
                     {/* Box Mode: Shape vs Photo Frame (Works on EVERY Editorial & Bento Box) */}
-                    {(() => {
+                    {selectedElement.role !== 'custom-svg' &&
+                      selectedElement.role !== 'free-icon' &&
+                      (() => {
                       const isPhotoMode =
                         selectedElement.boxMode === 'photo-frame' ||
                         (selectedElement.boxMode !== 'shape' &&
@@ -2671,6 +2795,94 @@ export default function App() {
                         </label>
                       </div>
                     )}
+
+                    {/* Custom Uploaded SVG Vector Color Swatches (Editable <= 5 colors; Locked >= 6 colors) */}
+                    {selectedElement.role === 'custom-svg' &&
+                      selectedElement.content.customSvgVector &&
+                      (() => {
+                        const svgAsset = selectedElement.content.customSvgVector;
+                        const hasCustomEdits =
+                          svgAsset.colorEditable &&
+                          svgAsset.detectedColors.some(
+                            (orig) =>
+                              (svgAsset.colorMap[orig] || orig).toUpperCase() !== orig.toUpperCase()
+                          );
+                        return (
+                          <div className="flex items-center gap-1.5 pr-1.5 mr-1 border-r border-border">
+                            {svgAsset.colorEditable ? (
+                              <>
+                                <span className="text-[10.5px] font-semibold text-fg-subtle whitespace-nowrap">
+                                  SVG Colors ({svgAsset.totalColorCount})
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  {svgAsset.detectedColors.map((origHex, idx) => {
+                                    const activeHex = svgAsset.colorMap[origHex] || origHex;
+                                    return (
+                                      <label
+                                        key={`${origHex}-${idx}`}
+                                        title={`Color ${idx + 1}: ${activeHex} (original ${origHex})`}
+                                        className="h-6 w-6 rounded-md border border-border bg-subtle flex items-center justify-center cursor-pointer overflow-hidden hover:border-border-strong transition-colors"
+                                      >
+                                        <input
+                                          type="color"
+                                          value={activeHex}
+                                          onChange={(e) =>
+                                            handleUpdateSvgVectorColor(
+                                              selectedElement.id,
+                                              origHex,
+                                              e.target.value
+                                            )
+                                          }
+                                          className="w-5 h-5 border-0 bg-transparent cursor-pointer p-0"
+                                        />
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                                {hasCustomEdits && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleResetSvgVectorColors(selectedElement.id)}
+                                    title="Restore original SVG colors"
+                                    className="h-7 px-1.5 rounded bg-subtle text-fg-muted hover:text-fg text-[10.5px] flex items-center gap-1"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>Reset</span>
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <span
+                                title={`This SVG contains ${svgAsset.totalColorCount} unique colors. Only SVG vectors with up to ${MAX_EDITABLE_SVG_COLORS} colors can be recolored.`}
+                                className="h-7 px-2 rounded bg-subtle border border-border text-[10.5px] font-medium text-fg-subtle flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Lock className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {svgAsset.totalColorCount} colors · Locked (max {MAX_EDITABLE_SVG_COLORS})
+                                </span>
+                              </span>
+                            )}
+                            <label
+                              title="Replace with another SVG file"
+                              className="h-7 px-2 rounded bg-subtle border border-border text-[11px] font-medium text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                            >
+                              <FileCode2 className="w-3 h-3" />
+                              <span>Replace SVG</span>
+                              <input
+                                type="file"
+                                accept=".svg,image/svg+xml"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  handleUploadSvgFile(file, selectedElement.id);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          </div>
+                        );
+                      })()}
 
                     {selectedElement.role === 'chart-bars' &&
                       selectedElement.boxMode !== 'photo-frame' && (
@@ -2989,6 +3201,14 @@ export default function App() {
                             onChange={(e) => {
                               const file = e.target.files?.[0];
                               if (!file) return;
+                              if (
+                                file.type === 'image/svg+xml' ||
+                                /\.svg$/i.test(file.name)
+                              ) {
+                                handleUploadSvgFile(file);
+                                e.target.value = '';
+                                return;
+                              }
                               const reader = new FileReader();
                               reader.onload = () => {
                                 if (typeof reader.result === 'string') {
@@ -2999,6 +3219,24 @@ export default function App() {
                                 }
                               };
                               reader.readAsDataURL(file);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        <label
+                          title="Upload editable SVG vector (recolorable up to 5 colors; 6+ colors kept original)"
+                          className="px-2.5 py-2 rounded-lg bg-subtle hover:bg-muted border border-border text-[11.5px] font-medium text-fg flex items-center gap-2 cursor-pointer transition-colors"
+                        >
+                          <FileCode2 className="w-3.5 h-3.5 text-select shrink-0" />
+                          <span>Upload SVG</span>
+                          <input
+                            type="file"
+                            accept=".svg,image/svg+xml"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              handleUploadSvgFile(file);
                               e.target.value = '';
                             }}
                           />
@@ -3041,12 +3279,15 @@ export default function App() {
                             handleAddChartElement();
                             setInsertMenuOpen(false);
                           }}
-                          className="px-2.5 py-2 rounded-lg bg-subtle hover:bg-muted border border-border text-[11.5px] font-medium text-fg flex items-center gap-2 transition-colors text-left"
+                          className="col-span-2 px-2.5 py-2 rounded-lg bg-subtle hover:bg-muted border border-border text-[11.5px] font-medium text-fg flex items-center justify-center gap-2 transition-colors"
                         >
                           <BarChart3 className="w-3.5 h-3.5 text-fg-muted shrink-0" />
                           <span>Data Chart</span>
                         </button>
                       </div>
+                      <p className="text-[10.5px] text-fg-subtle leading-snug">
+                        SVG vectors with up to {MAX_EDITABLE_SVG_COLORS} colors can be recolored live; 6+ colors stay locked to preserve complex artwork.
+                      </p>
 
                       {/* Vector Icons Grid */}
                       <div className="pt-2 border-t border-border space-y-1.5">

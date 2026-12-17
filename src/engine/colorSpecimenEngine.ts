@@ -728,7 +728,8 @@ export function resolveElementDisplayContent(
     el.role === 'brand-logo' ||
     el.role === 'brand-type' ||
     el.role === 'brand-grid' ||
-    el.role === 'free-icon'
+    el.role === 'free-icon' ||
+    el.role === 'custom-svg'
   ) {
     return el.content;
   }

@@ -24,6 +24,7 @@ import {
 } from '../engine/autoLayoutSolver';
 import { getContrastColorsForHex, resolveElementDisplayContent } from '../engine/colorSpecimenEngine';
 import { buildFreeIconSvg } from '../engine/freeElementCatalog';
+import { renderCustomSvgToDataUri } from '../engine/customSvgVectorEngine';
 
 interface SlideCanvasProps {
   slide: GeneratedSlide;
@@ -742,6 +743,25 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           <img
             src={iconDataUri}
             alt={el.content.freeIconId || 'Icon'}
+            className="w-full h-full object-contain pointer-events-none select-none"
+            draggable={false}
+          />
+        </div>
+      );
+    }
+
+    // 0C. USER-UPLOADED CUSTOM SVG VECTOR (Editable when <= 5 colors; locked when 6+)
+    if (el.role === 'custom-svg' && el.content.customSvgVector) {
+      const svgAsset = el.content.customSvgVector;
+      const vectorDataUri = renderCustomSvgToDataUri(svgAsset);
+      return (
+        <div
+          className="w-full h-full flex items-center justify-center"
+          style={{ padding: el.fillType !== 'none' || el.customBgHex ? '10%' : '2%' }}
+        >
+          <img
+            src={vectorDataUri}
+            alt={svgAsset.name || 'Custom SVG Vector'}
             className="w-full h-full object-contain pointer-events-none select-none"
             draggable={false}
           />

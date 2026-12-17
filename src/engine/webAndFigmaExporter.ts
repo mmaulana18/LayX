@@ -13,6 +13,7 @@ import {
 } from './colorSpecimenEngine';
 import { bindDataToCustomSvg, buildNativeChartSvg } from './svgChartEngine';
 import { buildFreeIconSvg } from './freeElementCatalog';
+import { prepareCustomSvgForEmbeddedFigma } from './customSvgVectorEngine';
 
 function escXml(str: string): string {
   return String(str)
@@ -310,6 +311,23 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
       `<svg x="${Math.round(el.x + padIcon)}" y="${Math.round(el.y + padIcon)}" width="${Math.max(16, Math.round(el.w - padIcon * 2))}" height="${Math.max(16, Math.round(el.h - padIcon * 2))}"`
     );
     parts.push(`<g id="Vector Icon">${iconSvg}</g>`);
+    parts.push('</g>');
+    return parts.join('');
+  }
+
+  // User-Uploaded Custom SVG Vector (recolored when <= 5 colors; original preserved when 6+)
+  if (el.role === 'custom-svg' && c.customSvgVector) {
+    const padVec = bg !== 'none' ? Math.round(Math.min(el.w, el.h) * 0.1) : 2;
+    const uniquePrefix = `csv_${cleanLayerName(el.id).replace(/[^a-zA-Z0-9]/g, '')}_${orderIdx}`;
+    const embeddedSvg = prepareCustomSvgForEmbeddedFigma(
+      c.customSvgVector,
+      el.x + padVec,
+      el.y + padVec,
+      Math.max(16, el.w - padVec * 2),
+      Math.max(16, el.h - padVec * 2),
+      uniquePrefix
+    );
+    parts.push(`<g id="${cleanLayerName(c.customSvgVector.name || 'Custom SVG Vector')}">${embeddedSvg}</g>`);
     parts.push('</g>');
     return parts.join('');
   }

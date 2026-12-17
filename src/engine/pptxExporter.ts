@@ -14,6 +14,7 @@ import {
   resolveElementDisplayContent,
 } from './colorSpecimenEngine';
 import { buildFreeIconSvg } from './freeElementCatalog';
+import { renderCustomSvgToBase64DataUrl } from './customSvgVectorEngine';
 
 const cleanHex = (hex: string) => hex.replace(/^#/, '').toUpperCase();
 
@@ -255,6 +256,25 @@ export async function exportSlidesToPptx(
           y: toY(el.y + padIc),
           w: toX(Math.max(16, el.w - padIc * 2)),
           h: toY(Math.max(16, el.h - padIc * 2)),
+        });
+        continue;
+      }
+
+      // 1A-2. User-Uploaded Custom SVG Vector
+      if (el.role === 'custom-svg' && el.content.customSvgVector) {
+        const svgData = renderCustomSvgToBase64DataUrl(el.content.customSvgVector);
+        const padVec = colors.bg ? Math.round(Math.min(el.w, el.h) * 0.1) : 2;
+        pptxSlide.addImage({
+          data: svgData,
+          x: toX(el.x + padVec),
+          y: toY(el.y + padVec),
+          w: toX(Math.max(16, el.w - padVec * 2)),
+          h: toY(Math.max(16, el.h - padVec * 2)),
+          sizing: {
+            type: 'contain',
+            w: toX(Math.max(16, el.w - padVec * 2)),
+            h: toY(Math.max(16, el.h - padVec * 2)),
+          },
         });
         continue;
       }
