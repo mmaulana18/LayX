@@ -25,6 +25,7 @@ import {
 } from './assetCropEngine';
 import { renderGradientToBase64SvgDataUrl } from './gradientEngine';
 import {
+  getPaletteSwatchMeta,
   computePaletteSwatchRects,
   createDefaultPaletteBoxConfig,
 } from './colorPaletteBoxEngine';
@@ -254,26 +255,28 @@ export async function exportSlidesToPptx(
       const innerH = !hasFill ? el.h : Math.max(40, el.h - padY * 2);
       const textAlign = el.align || (isRtl ? 'right' : 'left');
 
-      // 1. Native background container shape (Gradient SVG image or solid editable shape)
-      if (el.gradient && el.gradient.stops && el.gradient.stops.length >= 2) {
-        const elRadius =
-          el.cornerRadiusOverride !== undefined ? el.cornerRadiusOverride : slideDna.cornerRadius;
-        const gradDataUrl = renderGradientToBase64SvgDataUrl(
-          el.gradient,
-          el.w,
-          el.h,
-          Math.min(elRadius, Math.round(Math.min(el.w, el.h) / 4)),
-          `pptx_grad_${el.id.replace(/[^a-zA-Z0-9]/g, '')}`
-        );
-        rawSlide.addImage({
-          data: gradDataUrl,
-          x: toX(el.x),
-          y: toY(el.y),
-          w: toX(el.w),
-          h: toY(el.h),
-        });
-      } else if (colors.bg) {
-        addNativeContainerShape(pptx, rawSlide, el, slide, colors.bg, toX, toY);
+      // 1. Native background container shape (Gradient SVG image or solid editable shape) — skipped for color-palette
+      if (el.boxMode !== 'color-palette') {
+        if (el.gradient && el.gradient.stops && el.gradient.stops.length >= 2) {
+          const elRadius =
+            el.cornerRadiusOverride !== undefined ? el.cornerRadiusOverride : slideDna.cornerRadius;
+          const gradDataUrl = renderGradientToBase64SvgDataUrl(
+            el.gradient,
+            el.w,
+            el.h,
+            Math.min(elRadius, Math.round(Math.min(el.w, el.h) / 4)),
+            `pptx_grad_${el.id.replace(/[^a-zA-Z0-9]/g, '')}`
+          );
+          rawSlide.addImage({
+            data: gradDataUrl,
+            x: toX(el.x),
+            y: toY(el.y),
+            w: toX(el.w),
+            h: toY(el.h),
+          });
+        } else if (colors.bg) {
+          addNativeContainerShape(pptx, rawSlide, el, slide, colors.bg, toX, toY);
+        }
       }
 
       // 1A. Free-Insert Vector Icon Sticker
@@ -417,9 +420,230 @@ export async function exportSlidesToPptx(
         }
       }
 
-      // 1C. Brand Guideline Color Palette Box Mode (native editable swatches + HEX/RGB/CMYK)
+      // 1C. Brand Guideline Color Palette Swatch Mode (Single customizable swatch OR legacy multi-swatch)
       if (el.boxMode === 'color-palette') {
         const cfg = el.paletteBox || createDefaultPaletteBoxConfig(palette);
+
+        if ((cfg.colors?.length || 0) === 1) {
+          const meta = getPaletteSwatchMeta(cfg.colors[0] || palette.accent);
+          const labelPos = cfg.labelPosition || 'bottom-center';
+          const isBelow = labelPos === 'below';
+          const isSplitBar = labelPos === 'split-bar';
+          const hasGrad = Boolean(el.gradient && el.gradient.stops && el.gradient.stops.length >= 2);
+          const effectiveR =
+            el.cornerRadiusOverride !== undefined ? el.cornerRadiusOverride : slideDna.cornerRadius;
+
+          const labelBandH = isBelow
+            ? Math.max(46, Math.min(104, Math.round(el.h * 0.3)))
+            : 0;
+          const shapeH = Math.max(28, el.h - labelBandH);
+          const swRx = Math.min(effectiveR, Math.round(Math.min(el.w, shapeH) / 2));
+
+          if (hasGrad && el.gradient) {
+            const gradDataUrl = renderGradientToBase64SvgDataUrl(
+              el.gradient,
+              el.w,
+              shapeH,
+              swRx,
+              `pptx_swgrad_${el.id.replace(/[^a-zA-Z0-9]/g, '')}`
+            );
+            rawSlide.addImage({
+              data: gradDataUrl,
+              x: toX(el.x),
+              y: toY(el.y),
+              w: toX(el.w),
+              h: toY(shapeH),
+            });
+          } else if (effectiveR >= 400 && Math.abs(el.w - shapeH) < 16) {
+            rawSlide.addShape(pptx.ShapeType.ellipse, {
+              x: toX(el.x),
+              y: toY(el.y),
+              w: toX(el.w),
+              h: toY(shapeH),
+              fill: { color: cleanHex(meta.hex) },
+              line: { type: 'none' },
+            });
+          } else {
+            const rectRadius =
+              swRx > 0 ? Math.min(0.5, swRx / Math.max(1, Math.min(el.w, shapeH))) : 0;
+            rawSlide.addShape(
+              rectRadius > 0 ? pptx.ShapeType.roundRect : pptx.ShapeType.rect,
+              {
+                x: toX(el.x),
+                y: toY(el.y),
+                w: toX(el.w),
+                h: toY(shapeH),
+                ...(rectRadius > 0 ? { rectRadius } : {}),
+                fill: { color: cleanHex(meta.hex) },
+                line: { type: 'none' },
+              }
+            );
+          }
+
+          const entries: [string, string][] = [];
+          if (cfg.showHex !== false) entries.push(['HEX', meta.hexNoHash]);
+          if (cfg.showRgb) entries.push(['RGB', meta.rgb]);
+          if (cfg.showCmyk) entries.push(['CMYK', meta.cmyk]);
+
+          if (cfg.swatchName || entries.length > 0) {
+            const padX = Math.max(10, Math.min(18, Math.round(el.w * 0.07)));
+            const compact = el.w < 170 || shapeH < 130;
+
+            if (isSplitBar) {
+              const barH = Math.max(46, Math.min(88, Math.round(shapeH * 0.32)));
+              const barY = el.y + shapeH - barH;
+              rawSlide.addShape(pptx.ShapeType.rect, {
+                x: toX(el.x),
+                y: toY(barY),
+                w: toX(el.w),
+                h: toY(barH),
+                fill: { color: 'FFFFFF', transparency: 6 },
+                line: { type: 'none' },
+              });
+              const runs: PptxGenJS.TextProps[] = [];
+              if (cfg.swatchName) {
+                runs.push({
+                  text: entries.length > 0 ? `${cfg.swatchName}\n` : cfg.swatchName,
+                  options: {
+                    fontFace: dna.headingFont,
+                    fontSize: compact ? 8.5 : 10,
+                    bold: true,
+                    color: '111827',
+                  },
+                });
+              }
+              if (entries.length > 0) {
+                runs.push({
+                  text: entries.map(([l, v]) => `${l} ${v}`).join(' · '),
+                  options: {
+                    fontFace: 'IBM Plex Mono',
+                    fontSize: compact ? 7.5 : 8.5,
+                    bold: true,
+                    color: '4B5563',
+                  },
+                });
+              }
+              rawSlide.addText(runs, {
+                x: toX(el.x + padX),
+                y: toY(barY + 4),
+                w: toX(Math.max(30, el.w - padX * 2)),
+                h: toY(Math.max(24, barH - 8)),
+                align: 'left',
+                valign: 'middle',
+                margin: 0,
+              });
+            } else if (isBelow) {
+              const runs: PptxGenJS.TextProps[] = [];
+              if (cfg.swatchName) {
+                runs.push({
+                  text: entries.length > 0 ? `${cfg.swatchName}\n` : cfg.swatchName,
+                  options: {
+                    fontFace: dna.headingFont,
+                    fontSize: compact ? 8.5 : 10,
+                    bold: true,
+                    color: cleanHex(colors.text),
+                  },
+                });
+              }
+              if (entries.length > 0) {
+                runs.push({
+                  text: entries.map(([l, v]) => `${l} ${v}`).join(' · '),
+                  options: {
+                    fontFace: 'IBM Plex Mono',
+                    fontSize: compact ? 7.5 : 8.5,
+                    bold: true,
+                    color: cleanHex(colors.muted),
+                  },
+                });
+              }
+              rawSlide.addText(runs, {
+                x: toX(el.x + 4),
+                y: toY(el.y + shapeH + 6),
+                w: toX(Math.max(30, el.w - 8)),
+                h: toY(Math.max(28, labelBandH - 6)),
+                align: 'center',
+                valign: 'top',
+                margin: 0,
+              });
+            } else {
+              const align =
+                labelPos === 'bottom-center'
+                  ? 'center'
+                  : labelPos === 'top-right'
+                  ? 'right'
+                  : 'left';
+              const valign =
+                labelPos === 'top-left' || labelPos === 'top-right' ? 'top' : 'bottom';
+              const isShortRow = shapeH < 96 && el.w > shapeH * 2.2;
+
+              if (isShortRow) {
+                const inlineParts = [
+                  ...(cfg.swatchName ? [cfg.swatchName] : []),
+                  ...entries.map(([l, v]) => `${l} ${v}`),
+                ];
+                rawSlide.addText(inlineParts.join('   ·   '), {
+                  x: toX(el.x + padX),
+                  y: toY(el.y),
+                  w: toX(Math.max(30, el.w - padX * 2)),
+                  h: toY(shapeH),
+                  fontFace: 'IBM Plex Mono',
+                  fontSize: Math.max(8, Math.round(Math.min(13, shapeH * 0.18))),
+                  bold: true,
+                  color: cleanHex(meta.inkColor),
+                  align,
+                  valign: 'middle',
+                  margin: 0,
+                });
+              } else {
+                const textRuns: PptxGenJS.TextProps[] = [];
+                const lblPt = compact ? 6.5 : 8;
+                const valPt = compact ? 8.5 : 10.5;
+                if (cfg.swatchName) {
+                  textRuns.push({
+                    text: entries.length > 0 ? `${cfg.swatchName}\n` : cfg.swatchName,
+                    options: {
+                      fontFace: dna.headingFont,
+                      fontSize: compact ? 9.5 : 11.5,
+                      bold: true,
+                      color: cleanHex(meta.inkColor),
+                    },
+                  });
+                }
+                entries.forEach(([l, v], idx) => {
+                  textRuns.push({
+                    text: `${l}\n`,
+                    options: {
+                      fontFace: dna.bodyFont,
+                      fontSize: lblPt,
+                      bold: true,
+                      color: cleanHex(meta.mutedInkColor),
+                    },
+                  });
+                  textRuns.push({
+                    text: idx === entries.length - 1 ? v : `${v}\n`,
+                    options: {
+                      fontFace: 'IBM Plex Mono',
+                      fontSize: valPt,
+                      bold: true,
+                      color: cleanHex(meta.inkColor),
+                    },
+                  });
+                });
+                rawSlide.addText(textRuns, {
+                  x: toX(el.x + padX),
+                  y: toY(el.y + 12),
+                  w: toX(Math.max(30, el.w - padX * 2)),
+                  h: toY(Math.max(36, shapeH - 24)),
+                  align,
+                  valign,
+                  margin: 0,
+                });
+              }
+            }
+          }
+          continue;
+        }
+
         const rects = computePaletteSwatchRects(cfg, el.x, el.y, el.w, el.h);
         rects.forEach((sw, sIdx) => {
           const m = sw.meta;

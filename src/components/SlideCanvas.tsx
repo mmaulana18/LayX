@@ -1004,24 +1004,358 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
     }
 
-    // 0A-2. UNIVERSAL BRAND COLOR PALETTE MODE (Auto HEX · RGB · CMYK with customizable layouts)
+    // 0A-2. UNIVERSAL BRAND COLOR PALETTE / SWATCH SHAPE MODE (Auto HEX · RGB · CMYK, zero parent box, zero clipping)
     if (el.boxMode === 'color-palette') {
       const cfg = el.paletteBox || createDefaultPaletteBoxConfig(palette);
-      const swatchColors = cfg.colors.length > 0 ? cfg.colors : ['#042E7B', '#1883FF', '#E3F2FF'];
+      const swatchColors = cfg.colors && cfg.colors.length > 0 ? cfg.colors : ['#1883FF'];
       const metas = swatchColors.map((hex) => getPaletteSwatchMeta(hex));
+      const shapeRadius =
+        el.cornerRadiusOverride !== undefined ? el.cornerRadiusOverride : cfg.swatchRadius ?? 0;
+
+      // SINGLE INDEPENDENT SWATCH SHAPE ("Make the shape as Color Palette" — unconstrained creative styling!)
+      if (metas.length === 1) {
+        const m = metas[0];
+        const labelPos = cfg.labelPosition || (el.w > el.h * 2.1 ? 'split-bar' : 'bottom-center');
+        const hasGradient = Boolean(el.gradient && el.gradient.stops && el.gradient.stops.length >= 2);
+        const swatchBgImage = hasGradient ? buildCssGradient(el.gradient) : undefined;
+        const swatchBgColor = hasGradient ? el.gradient?.stops[0]?.color || m.hex : m.hex;
+        const isBelow = labelPos === 'below';
+
+        // Adaptive typography that NEVER overflows narrow columns or compact cards
+        const baseW = Math.max(48, el.w);
+        const baseH = Math.max(48, el.h);
+        const ultraTight = baseW < 105 || baseH < 90;
+        const tight = baseW < 155 || baseH < 150;
+        const labelPx = ultraTight ? 8 : tight ? 10 : 12;
+        const valPx = ultraTight ? 9.5 : tight ? 11.5 : 14.5;
+        const namePx = ultraTight ? 11 : tight ? 13.5 : 17;
+        const padPx = ultraTight ? 8 : tight ? 12 : 20;
+
+        const ink = isBelow ? palette.textOnBg : m.inkColor;
+        const mutedInk = isBelow ? palette.mutedOnBg : m.mutedInkColor;
+        const customName = cfg.swatchName?.trim();
+
+        const renderAutoCodes = (align: 'left' | 'center' | 'right', inlineRow = false) => {
+          const alignCls =
+            align === 'center'
+              ? 'items-center text-center'
+              : align === 'right'
+              ? 'items-end text-right'
+              : 'items-start text-left';
+
+          if (inlineRow) {
+            return (
+              <div className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums min-w-0 ${align === 'right' ? 'justify-end' : ''}`}>
+                {cfg.showHex && (
+                  <span
+                    className="truncate"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: `${valPx}px`,
+                      fontWeight: 700,
+                      color: ink,
+                    }}
+                  >
+                    {m.hex}
+                  </span>
+                )}
+                {cfg.showRgb && (
+                  <span
+                    className="truncate"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: `${Math.max(8.5, valPx - 1.5)}px`,
+                      fontWeight: 500,
+                      color: mutedInk,
+                    }}
+                  >
+                    RGB {m.rgb}
+                  </span>
+                )}
+                {cfg.showCmyk && (
+                  <span
+                    className="truncate"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: `${Math.max(8.5, valPx - 1.5)}px`,
+                      fontWeight: 500,
+                      color: mutedInk,
+                    }}
+                  >
+                    CMYK {m.cmyk}
+                  </span>
+                )}
+              </div>
+            );
+          }
+
+          return (
+            <div className={`flex flex-col ${alignCls} gap-1 select-none pointer-events-none min-w-0 max-w-full`}>
+              {(cfg.showNames || customName) && (
+                <span
+                  className="truncate max-w-full"
+                  style={{
+                    fontFamily: `'${activeHeadingFont}', sans-serif`,
+                    fontSize: `${namePx}px`,
+                    fontWeight: 700,
+                    lineHeight: 1.15,
+                    color: ink,
+                    marginBottom: '2px',
+                  }}
+                >
+                  {customName || m.hex}
+                </span>
+              )}
+              {cfg.showHex && (
+                <div className={`flex flex-col ${alignCls} leading-tight max-w-full`}>
+                  {!ultraTight && (
+                    <span
+                      style={{
+                        fontFamily: `'${activeBodyFont}', sans-serif`,
+                        fontSize: `${labelPx}px`,
+                        fontWeight: 700,
+                        letterSpacing: '0.06em',
+                        color: mutedInk,
+                      }}
+                    >
+                      HEX
+                    </span>
+                  )}
+                  <span
+                    className="tabular-nums truncate max-w-full"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: `${valPx}px`,
+                      fontWeight: 700,
+                      color: ink,
+                    }}
+                  >
+                    {ultraTight ? m.hex : m.hexNoHash}
+                  </span>
+                </div>
+              )}
+              {cfg.showRgb && (
+                <div className={`flex flex-col ${alignCls} leading-tight max-w-full`}>
+                  {!ultraTight && (
+                    <span
+                      style={{
+                        fontFamily: `'${activeBodyFont}', sans-serif`,
+                        fontSize: `${labelPx}px`,
+                        fontWeight: 700,
+                        letterSpacing: '0.06em',
+                        color: mutedInk,
+                      }}
+                    >
+                      RGB
+                    </span>
+                  )}
+                  <span
+                    className="tabular-nums truncate max-w-full"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: `${Math.max(8.5, valPx - 1)}px`,
+                      fontWeight: 500,
+                      color: ink,
+                    }}
+                  >
+                    {m.rgb}
+                  </span>
+                </div>
+              )}
+              {cfg.showCmyk && (
+                <div className={`flex flex-col ${alignCls} leading-tight max-w-full`}>
+                  {!ultraTight && (
+                    <span
+                      style={{
+                        fontFamily: `'${activeBodyFont}', sans-serif`,
+                        fontSize: `${labelPx}px`,
+                        fontWeight: 700,
+                        letterSpacing: '0.06em',
+                        color: mutedInk,
+                      }}
+                    >
+                      CMYK
+                    </span>
+                  )}
+                  <span
+                    className="tabular-nums truncate max-w-full"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: `${Math.max(8.5, valPx - 1)}px`,
+                      fontWeight: 500,
+                      color: ink,
+                    }}
+                  >
+                    {m.cmyk}
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        };
+
+        // 'below': Clean floating shape (circle / rounded tile / pill) on top + codes underneath with NO container box!
+        if (isBelow) {
+          const isCircleShape = shapeRadius >= 900;
+          const shapeMaxH = Math.max(36, Math.round(el.h * 0.56));
+          const shapeSize = isCircleShape ? Math.min(el.w - 4, shapeMaxH) : undefined;
+          return (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-2.5 min-w-0">
+              <div
+                className="shrink-0"
+                style={{
+                  width: shapeSize ? `${shapeSize}px` : '100%',
+                  height: shapeSize ? `${shapeSize}px` : `${shapeMaxH}px`,
+                  backgroundColor: swatchBgColor,
+                  backgroundImage: swatchBgImage,
+                  borderRadius: `${shapeRadius}px`,
+                  border:
+                    m.hex === '#FFFFFF' || m.hex === '#F8FAFC' || m.hex === '#FAFAFA'
+                      ? `1.5px solid ${palette.border}`
+                      : 'none',
+                }}
+              />
+              <div className="w-full min-w-0 px-1 overflow-hidden">
+                {renderAutoCodes('center', false)}
+              </div>
+            </div>
+          );
+        }
+
+        // 'split-bar': Horizontal bar with Name/HEX left and RGB/CMYK right (like Img 4 Electric Blue / Img 5)
+        if (labelPos === 'split-bar') {
+          return (
+            <div
+              className="w-full h-full flex items-center justify-between gap-3 min-w-0 overflow-hidden"
+              style={{
+                backgroundColor: swatchBgColor,
+                backgroundImage: swatchBgImage,
+                borderRadius: `${shapeRadius}px`,
+                padding: `${Math.min(14, padPx)}px ${Math.max(14, padPx + 4)}px`,
+              }}
+            >
+              <div className="flex flex-col min-w-0 shrink">
+                {customName ? (
+                  <>
+                    <span
+                      className="truncate"
+                      style={{
+                        fontFamily: `'${activeHeadingFont}', sans-serif`,
+                        fontSize: `${namePx}px`,
+                        fontWeight: 700,
+                        color: ink,
+                      }}
+                    >
+                      {customName}
+                    </span>
+                    {cfg.showHex && (
+                      <span
+                        className="tabular-nums truncate"
+                        style={{
+                          fontFamily: `'IBM Plex Mono', monospace`,
+                          fontSize: `${Math.max(9, valPx - 1.5)}px`,
+                          fontWeight: 600,
+                          color: mutedInk,
+                        }}
+                      >
+                        {m.hex}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  cfg.showHex && (
+                    <span
+                      className="tabular-nums truncate"
+                      style={{
+                        fontFamily: `'IBM Plex Mono', monospace`,
+                        fontSize: `${valPx + 1}px`,
+                        fontWeight: 700,
+                        color: ink,
+                      }}
+                    >
+                      {m.hex}
+                    </span>
+                  )
+                )}
+              </div>
+              <div className="flex flex-col items-end text-right min-w-0 shrink-0 tabular-nums leading-tight gap-0.5">
+                {cfg.showRgb && (
+                  <span
+                    className="truncate"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: `${Math.max(9, valPx - 2)}px`,
+                      fontWeight: 500,
+                      color: mutedInk,
+                    }}
+                  >
+                    RGB {m.rgb}
+                  </span>
+                )}
+                {cfg.showCmyk && (
+                  <span
+                    className="truncate"
+                    style={{
+                      fontFamily: `'IBM Plex Mono', monospace`,
+                      fontSize: `${Math.max(9, valPx - 2)}px`,
+                      fontWeight: 500,
+                      color: mutedInk,
+                    }}
+                  >
+                    CMYK {m.cmyk}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        // Inside-shape placements: bottom-center | bottom-left | top-left | top-right
+        const justifyCls =
+          labelPos === 'top-left' || labelPos === 'top-right' ? 'justify-start' : 'justify-end';
+        const itemsCls =
+          labelPos === 'bottom-center'
+            ? 'items-center'
+            : labelPos === 'top-right'
+            ? 'items-end'
+            : 'items-start';
+        const textAlignMode: 'left' | 'center' | 'right' =
+          labelPos === 'bottom-center' ? 'center' : labelPos === 'top-right' ? 'right' : 'left';
+
+        return (
+          <div
+            className={`w-full h-full flex flex-col ${justifyCls} ${itemsCls} min-w-0 overflow-hidden`}
+            style={{
+              backgroundColor: swatchBgColor,
+              backgroundImage: swatchBgImage,
+              borderRadius: `${shapeRadius}px`,
+              padding: `${padPx}px`,
+              border:
+                !hasGradient && (m.hex === '#FFFFFF' || m.hex === '#FAFAFA')
+                  ? `1.5px solid ${palette.border}`
+                  : 'none',
+            }}
+          >
+            {renderAutoCodes(textAlignMode, false)}
+          </div>
+        );
+      }
+
+      // LEGACY MULTI-COLOR PALETTE BOX (backwards compatible, zero parent background & zero clipping!)
       const gapPx = Math.max(0, Math.min(32, cfg.swatchGap ?? 0));
       const swRad = Math.max(0, cfg.swatchRadius ?? 0);
-      const compactSpec = el.w < 460 || el.h < 220 || metas.length > 5;
-      const specLabelPx = compactSpec ? 11 : 14;
-      const specValPx = compactSpec ? 12 : 16;
+      const colWidth = el.w / Math.max(1, metas.length);
+      const compactSpec = colWidth < 130 || el.h < 220;
+      const specLabelPx = colWidth < 95 ? 8 : compactSpec ? 10 : 13;
+      const specValPx = colWidth < 95 ? 9.5 : compactSpec ? 11.5 : 15;
 
-      const renderSpecStack = (m: ReturnType<typeof getPaletteSwatchMeta>, forceDarkText = false) => {
-        const ink = forceDarkText ? palette.textOnSurface : m.inkColor;
-        const muted = forceDarkText ? palette.mutedOnSurface : m.mutedInkColor;
+      const renderSpecStack = (m: ReturnType<typeof getPaletteSwatchMeta>, forceBgInk = false) => {
+        const ink = forceBgInk ? palette.textOnBg : m.inkColor;
+        const muted = forceBgInk ? palette.mutedOnBg : m.mutedInkColor;
         return (
-          <div className="flex flex-col items-center text-center gap-1.5 select-none pointer-events-none">
+          <div className="flex flex-col items-center text-center gap-1 select-none pointer-events-none min-w-0 max-w-full">
             {cfg.showHex && (
-              <div className="flex flex-col items-center leading-tight">
+              <div className="flex flex-col items-center leading-tight max-w-full">
                 <span
                   style={{
                     fontFamily: `'${activeBodyFont}', sans-serif`,
@@ -1034,7 +1368,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   HEX
                 </span>
                 <span
-                  className="tabular-nums"
+                  className="tabular-nums truncate max-w-full"
                   style={{
                     fontFamily: `'IBM Plex Mono', monospace`,
                     fontSize: `${specValPx}px`,
@@ -1047,7 +1381,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               </div>
             )}
             {cfg.showRgb && (
-              <div className="flex flex-col items-center leading-tight">
+              <div className="flex flex-col items-center leading-tight max-w-full">
                 <span
                   style={{
                     fontFamily: `'${activeBodyFont}', sans-serif`,
@@ -1060,10 +1394,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   RGB
                 </span>
                 <span
-                  className="tabular-nums"
+                  className="tabular-nums truncate max-w-full"
                   style={{
                     fontFamily: `'IBM Plex Mono', monospace`,
-                    fontSize: `${specValPx}px`,
+                    fontSize: `${Math.max(8.5, specValPx - 1)}px`,
                     fontWeight: 500,
                     color: ink,
                   }}
@@ -1073,7 +1407,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               </div>
             )}
             {cfg.showCmyk && (
-              <div className="flex flex-col items-center leading-tight">
+              <div className="flex flex-col items-center leading-tight max-w-full">
                 <span
                   style={{
                     fontFamily: `'${activeBodyFont}', sans-serif`,
@@ -1086,10 +1420,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   CMYK
                 </span>
                 <span
-                  className="tabular-nums"
+                  className="tabular-nums truncate max-w-full"
                   style={{
                     fontFamily: `'IBM Plex Mono', monospace`,
-                    fontSize: `${specValPx}px`,
+                    fontSize: `${Math.max(8.5, specValPx - 1)}px`,
                     fontWeight: 500,
                     color: ink,
                   }}
@@ -1104,30 +1438,28 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
       if (cfg.layout === 'rows') {
         return (
-          <div
-            className="w-full h-full flex flex-col"
-            style={{ gap: `${gapPx}px`, padding: gapPx > 0 ? `${Math.min(16, gapPx)}px` : '0px' }}
-          >
+          <div className="w-full h-full flex flex-col" style={{ gap: `${gapPx}px` }}>
             {metas.map((m, i) => (
               <div
                 key={`${m.hex}-${i}`}
-                className="flex-1 flex items-center justify-between px-6 min-h-0"
+                className="flex-1 flex items-center justify-between px-5 min-h-0 min-w-0 overflow-hidden"
                 style={{ backgroundColor: m.hex, borderRadius: `${swRad}px` }}
               >
                 <span
-                  className="tabular-nums"
+                  className="tabular-nums truncate"
                   style={{
                     fontFamily: `'IBM Plex Mono', monospace`,
-                    fontSize: `${compactSpec ? 15 : 20}px`,
+                    fontSize: `${compactSpec ? 14 : 18}px`,
                     fontWeight: 700,
                     color: m.inkColor,
                   }}
                 >
                   {cfg.showHex ? m.hex : `Swatch ${i + 1}`}
                 </span>
-                <div className="flex items-center gap-6 tabular-nums">
+                <div className="flex items-center gap-4 tabular-nums min-w-0">
                   {cfg.showRgb && (
                     <span
+                      className="truncate"
                       style={{
                         fontFamily: `'IBM Plex Mono', monospace`,
                         fontSize: `${specValPx}px`,
@@ -1139,6 +1471,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   )}
                   {cfg.showCmyk && (
                     <span
+                      className="truncate"
                       style={{
                         fontFamily: `'IBM Plex Mono', monospace`,
                         fontSize: `${specValPx}px`,
@@ -1156,27 +1489,20 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       }
 
       if (cfg.layout === 'circles') {
-        const circleSize = Math.max(
-          42,
-          Math.min(
-            Math.floor((el.w - gapPx * (metas.length + 1)) / Math.max(1, metas.length) - 18),
-            Math.floor(el.h * 0.44)
-          )
-        );
+        const effGap = Math.max(8, gapPx);
+        const cellW = Math.floor((el.w - effGap * (metas.length - 1)) / Math.max(1, metas.length));
+        const circleSize = Math.max(36, Math.min(cellW - 8, Math.floor(el.h * 0.46)));
         return (
-          <div
-            className="w-full h-full flex items-center justify-around"
-            style={{ gap: `${Math.max(10, gapPx)}px`, padding: '20px' }}
-          >
+          <div className="w-full h-full flex items-center justify-between" style={{ gap: `${effGap}px` }}>
             {metas.map((m, i) => (
-              <div key={`${m.hex}-${i}`} className="flex flex-col items-center gap-3">
+              <div key={`${m.hex}-${i}`} className="flex-1 min-w-0 flex flex-col items-center gap-2.5 overflow-hidden">
                 <div
+                  className="shrink-0"
                   style={{
                     width: `${circleSize}px`,
                     height: `${circleSize}px`,
                     borderRadius: '9999px',
                     backgroundColor: m.hex,
-                    border: `2px solid ${palette.border}`,
                   }}
                 />
                 {renderSpecStack(m, true)}
@@ -1188,14 +1514,11 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
       if (cfg.layout === 'pills') {
         return (
-          <div
-            className="w-full h-full flex items-stretch"
-            style={{ gap: `${Math.max(12, gapPx)}px`, padding: '18px' }}
-          >
+          <div className="w-full h-full flex items-stretch" style={{ gap: `${Math.max(10, gapPx)}px` }}>
             {metas.map((m, i) => (
               <div
                 key={`${m.hex}-${i}`}
-                className="flex-1 flex flex-col justify-end items-center pb-6 px-2"
+                className="flex-1 min-w-0 flex flex-col justify-end items-center pb-5 px-1.5 overflow-hidden"
                 style={{
                   backgroundColor: m.hex,
                   borderRadius: '9999px',
@@ -1215,14 +1538,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             className="w-full h-full grid"
             style={{
               gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-              gap: `${Math.max(10, gapPx)}px`,
-              padding: '14px',
+              gap: `${Math.max(8, gapPx)}px`,
             }}
           >
             {metas.map((m, i) => (
               <div
                 key={`${m.hex}-${i}`}
-                className="flex flex-col justify-end items-center p-4"
+                className="flex flex-col justify-end items-center p-3 min-w-0 overflow-hidden"
                 style={{
                   backgroundColor: m.hex,
                   borderRadius: `${Math.max(8, swRad)}px`,
@@ -1238,25 +1560,22 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       if (cfg.layout === 'hero-accent' && metas.length >= 2) {
         const [primary, ...rest] = metas;
         return (
-          <div
-            className="w-full h-full flex"
-            style={{ gap: `${gapPx}px`, padding: gapPx > 0 ? `${Math.min(14, gapPx)}px` : '0px' }}
-          >
+          <div className="w-full h-full flex" style={{ gap: `${gapPx}px` }}>
             <div
-              className="flex-[1.6] flex flex-col justify-end items-start p-7"
+              className="flex-[1.5] min-w-0 flex flex-col justify-end items-start p-5 overflow-hidden"
               style={{ backgroundColor: primary.hex, borderRadius: `${swRad}px` }}
             >
               {renderSpecStack(primary)}
             </div>
-            <div className="flex-1 flex flex-col" style={{ gap: `${gapPx}px` }}>
+            <div className="flex-1 min-w-0 flex flex-col" style={{ gap: `${gapPx}px` }}>
               {rest.map((m, i) => (
                 <div
                   key={`${m.hex}-${i}`}
-                  className="flex-1 flex items-center justify-between px-5"
+                  className="flex-1 min-w-0 flex items-center justify-between px-4 overflow-hidden"
                   style={{ backgroundColor: m.hex, borderRadius: `${swRad}px` }}
                 >
                   <span
-                    className="tabular-nums"
+                    className="tabular-nums truncate"
                     style={{
                       fontFamily: `'IBM Plex Mono', monospace`,
                       fontSize: `${specValPx}px`,
@@ -1267,7 +1586,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                     {cfg.showHex ? m.hexNoHash : ''}
                   </span>
                   <span
-                    className="tabular-nums"
+                    className="tabular-nums truncate"
                     style={{
                       fontFamily: `'IBM Plex Mono', monospace`,
                       fontSize: `${specLabelPx}px`,
@@ -1283,20 +1602,17 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         );
       }
 
-      // Default: 'columns' — Vertical editorial brand swatches (like Ocean Breeze / Colours Cafe)
+      // Default: 'columns' — Zero clipping with min-w-0 on every swatch
       return (
-        <div
-          className="w-full h-full flex items-stretch"
-          style={{ gap: `${gapPx}px`, padding: gapPx > 0 ? `${Math.min(14, gapPx)}px` : '0px' }}
-        >
+        <div className="w-full h-full flex items-stretch" style={{ gap: `${gapPx}px` }}>
           {metas.map((m, i) => (
             <div
               key={`${m.hex}-${i}`}
-              className="flex-1 flex flex-col justify-end items-center px-2"
+              className="flex-1 min-w-0 flex flex-col justify-end items-center px-1.5 overflow-hidden"
               style={{
                 backgroundColor: m.hex,
                 borderRadius: `${swRad}px`,
-                paddingBottom: `${Math.max(16, Math.round(el.h * 0.08))}px`,
+                paddingBottom: `${Math.max(12, Math.round(el.h * 0.06))}px`,
               }}
             >
               {renderSpecStack(m)}
@@ -3745,17 +4061,20 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           const isGhostDragging = dragGhostOffset?.id === el.id;
           const isPhotoFrame = isPhotoFrameEl(el);
           const isFileDropHot = fileDragOverId === el.id;
+          const isPaletteSwatch = el.boxMode === 'color-palette';
           const isPortraitCutout = el.content.mediaStyle === 'portrait-cutout';
-          const hasFill = Boolean(el.customBgHex || el.fillType !== 'none');
+          const hasFill = !isPaletteSwatch && Boolean(el.customBgHex || el.fillType !== 'none');
           const radius =
-            !hasFill && (!isPhotoFrame || isPortraitCutout)
+            isPaletteSwatch
+              ? 0
+              : !hasFill && (!isPhotoFrame || isPortraitCutout)
               ? 0
               : el.cornerRadiusOverride !== undefined
               ? el.cornerRadiusOverride
               : dna.cornerRadius;
 
           const borderStyle =
-            !hasFill
+            isPaletteSwatch || !hasFill
               ? 'none'
               : dna.surfaceStyle === 'outlined'
               ? `2px solid ${palette.border}`
@@ -3766,7 +4085,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
               : 'none';
 
           const shadowStyle =
-            hasFill && dna.surfaceStyle === 'elevated'
+            !isPaletteSwatch && hasFill && dna.surfaceStyle === 'elevated'
               ? palette.isDark
                 ? '0 14px 36px rgba(0,0,0,0.45)'
                 : '0 14px 34px rgba(15,23,42,0.08)'
@@ -3830,17 +4149,19 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 top: `${el.y}px`,
                 width: `${el.w}px`,
                 height: `${el.h}px`,
-                backgroundColor: el.gradient
+                backgroundColor: isPaletteSwatch
+                  ? 'transparent'
+                  : el.gradient
                   ? el.gradient.stops[0]?.color || colors.bg
                   : isPhotoFrame && !isPortraitCutout && !hasFill
                   ? palette.surfaceAlt
                   : colors.bg,
                 backgroundImage:
-                  el.boxMode === 'color-palette' ? undefined : buildCssGradient(el.gradient),
+                  isPaletteSwatch ? undefined : buildCssGradient(el.gradient),
                 borderRadius: `${radius}px`,
                 border: borderStyle,
                 boxShadow: shadowStyle,
-                overflow: 'hidden',
+                overflow: isPaletteSwatch ? 'visible' : 'hidden',
                 cursor: interactive && !isSpaceHeld ? 'move' : 'default',
                 transform: isGhostDragging
                   ? `translate3d(${dragGhostOffset.dx}px, ${dragGhostOffset.dy}px, 0)`

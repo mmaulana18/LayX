@@ -17,6 +17,7 @@ import { prepareCustomSvgForEmbeddedFigma } from './customSvgVectorEngine';
 import { getCroppedBoxRect, hasActiveCrop } from './assetCropEngine';
 import { buildSvgGradientMarkup } from './gradientEngine';
 import {
+  getPaletteSwatchMeta,
   computePaletteSwatchRects,
   createDefaultPaletteBoxConfig,
 } from './colorPaletteBoxEngine';
@@ -301,20 +302,22 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
   const parts: string[] = [];
   parts.push(`<g id="${cleanLayerName(layerLabel)}">`);
 
-  // Container surface rect (Gradient or Solid)
+  // Container surface rect (Gradient or Solid) — skipped for color-palette so no ghost parent box renders behind swatches
   const strokeAttr =
     surfaceStyle === 'outlined' && border !== 'none'
       ? ` stroke="${border}" stroke-width="1.5"`
       : '';
-  if (el.gradient && el.gradient.stops && el.gradient.stops.length >= 2) {
-    const gradId = `grad_${cleanLayerName(el.id).replace(/[^a-zA-Z0-9]/g, '')}_${orderIdx}`;
-    parts.push(
-      buildSvgGradientMarkup(el.gradient, gradId, el.x, el.y, el.w, el.h, r, strokeAttr)
-    );
-  } else if (bg !== 'none') {
-    parts.push(
-      `<rect id="Surface" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" fill="${bg}"${strokeAttr} />`
-    );
+  if (el.boxMode !== 'color-palette') {
+    if (el.gradient && el.gradient.stops && el.gradient.stops.length >= 2) {
+      const gradId = `grad_${cleanLayerName(el.id).replace(/[^a-zA-Z0-9]/g, '')}_${orderIdx}`;
+      parts.push(
+        buildSvgGradientMarkup(el.gradient, gradId, el.x, el.y, el.w, el.h, r, strokeAttr)
+      );
+    } else if (bg !== 'none') {
+      parts.push(
+        `<rect id="Surface" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" fill="${bg}"${strokeAttr} />`
+      );
+    }
   }
 
   // Free-Insert Vector Icon Sticker
@@ -417,15 +420,244 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
     }
   }
 
-  // Brand Guideline Color Palette Box Mode (6 layouts + automatic HEX / RGB / CMYK)
+  // Brand Guideline Color Palette Swatch Mode (Independent single swatch OR legacy multi-swatch)
   if (el.boxMode === 'color-palette') {
     const cfg = el.paletteBox || createDefaultPaletteBoxConfig(palette);
+    const cleanIdBase = cleanLayerName(el.id).replace(/[^a-zA-Z0-9_-]/g, '');
+
+    if ((cfg.colors?.length || 0) === 1) {
+      const meta = getPaletteSwatchMeta(cfg.colors[0] || palette.accent);
+      const labelPos = cfg.labelPosition || 'bottom-center';
+      const isBelow = labelPos === 'below';
+      const isSplitBar = labelPos === 'split-bar';
+      const hasGrad = Boolean(el.gradient && el.gradient.stops && el.gradient.stops.length >= 2);
+      const effectiveR = el.cornerRadiusOverride !== undefined ? el.cornerRadiusOverride : r;
+
+      const labelBandH = isBelow
+        ? Math.max(46, Math.min(104, Math.round(el.h * 0.3)))
+        : 0;
+      const shapeH = Math.max(28, el.h - labelBandH);
+      const swRx = Math.min(effectiveR, Math.round(Math.min(el.w, shapeH) / 2));
+
+      parts.push(`<g id="Color Swatch ${meta.hexNoHash}">`);
+      if (hasGrad && el.gradient) {
+        const gradId = `swgrad_${cleanIdBase}_${orderIdx}`;
+        parts.push(
+          buildSvgGradientMarkup(el.gradient, gradId, el.x, el.y, el.w, shapeH, swRx, '')
+        );
+      } else {
+        parts.push(
+          `<rect id="Swatch Fill" x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(shapeH)}" rx="${swRx}" fill="${meta.hex}" />`
+        );
+      }
+
+      const entries: { label: string; value: string }[] = [];
+      if (cfg.showHex !== false) entries.push({ label: 'HEX', value: meta.hexNoHash });
+      if (cfg.showRgb) entries.push({ label: 'RGB', value: meta.rgb });
+      if (cfg.showCmyk) entries.push({ label: 'CMYK', value: meta.cmyk });
+
+      const hasText = Boolean(cfg.swatchName) || entries.length > 0;
+      if (hasText) {
+        const padX = Math.max(10, Math.min(20, Math.round(el.w * 0.08)));
+        const maxLabelW = Math.max(36, el.w - padX * 2);
+        const compact = el.w < 170 || shapeH < 130;
+
+        if (isSplitBar) {
+          const barH = Math.max(48, Math.min(92, Math.round(shapeH * 0.32)));
+          const barY = el.y + shapeH - barH;
+          const clipId = `clip-sw-${cleanIdBase}-${orderIdx}`;
+          parts.push(
+            `<defs><clipPath id="${clipId}"><rect x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(shapeH)}" rx="${swRx}" /></clipPath></defs>`
+          );
+          parts.push(
+            `<g id="Swatch Label Bar" clip-path="url(#${clipId})">` +
+              `<rect x="${Math.round(el.x)}" y="${Math.round(barY)}" width="${Math.round(el.w)}" height="${Math.round(barH)}" fill="#FFFFFF" fill-opacity="0.94" />`
+          );
+          let cursorY = barY + 10;
+          if (cfg.swatchName) {
+            parts.push(
+              baseSvgTextBlock({
+                id: 'Swatch Name',
+                x: el.x + padX,
+                y: cursorY,
+                text: cfg.swatchName,
+                fontFamily: headingFont,
+                fontSize: compact ? 12 : 14,
+                fontWeight: 700,
+                fill: '#111827',
+                maxWidth: maxLabelW,
+                maxLines: 1,
+                anchor: 'start',
+              })
+            );
+            cursorY += compact ? 18 : 22;
+          }
+          if (entries.length > 0) {
+            const inlineStr = entries.map((e) => `${e.label} ${e.value}`).join('  ·  ');
+            parts.push(
+              baseSvgTextBlock({
+                id: 'Swatch Codes',
+                x: el.x + padX,
+                y: cursorY,
+                text: inlineStr,
+                fontFamily: 'IBM Plex Mono',
+                fontSize: compact ? 10 : 12,
+                fontWeight: 600,
+                fill: '#4B5563',
+                maxWidth: maxLabelW,
+                maxLines: 2,
+                anchor: 'start',
+              })
+            );
+          }
+          parts.push('</g>');
+        } else if (isBelow) {
+          let cursorY = el.y + shapeH + 10;
+          if (cfg.swatchName) {
+            parts.push(
+              baseSvgTextBlock({
+                id: 'Swatch Name',
+                x: el.x + el.w / 2,
+                y: cursorY,
+                text: cfg.swatchName,
+                fontFamily: headingFont,
+                fontSize: compact ? 12 : 14,
+                fontWeight: 700,
+                fill: fg,
+                maxWidth: maxLabelW,
+                maxLines: 1,
+                anchor: 'middle',
+              })
+            );
+            cursorY += compact ? 18 : 22;
+          }
+          if (entries.length > 0) {
+            const inlineStr = entries.map((e) => `${e.label} ${e.value}`).join(' · ');
+            parts.push(
+              baseSvgTextBlock({
+                id: 'Swatch Codes',
+                x: el.x + el.w / 2,
+                y: cursorY,
+                text: inlineStr,
+                fontFamily: 'IBM Plex Mono',
+                fontSize: compact ? 10 : 12,
+                fontWeight: 600,
+                fill: muted,
+                maxWidth: maxLabelW,
+                maxLines: 2,
+                anchor: 'middle',
+              })
+            );
+          }
+        } else {
+          const anchor =
+            labelPos === 'bottom-center'
+              ? 'middle'
+              : labelPos === 'top-right'
+              ? 'end'
+              : 'start';
+          const tx =
+            anchor === 'middle'
+              ? el.x + el.w / 2
+              : anchor === 'end'
+              ? el.x + el.w - padX
+              : el.x + padX;
+          const isShortRow = shapeH < 96 && el.w > shapeH * 2.2;
+
+          if (isShortRow) {
+            const inlineParts = [
+              ...(cfg.swatchName ? [cfg.swatchName] : []),
+              ...entries.map((e) => `${e.label} ${e.value}`),
+            ];
+            parts.push(
+              baseSvgTextBlock({
+                id: 'Swatch Row Codes',
+                x: tx,
+                y: el.y + Math.max(8, shapeH / 2 - 9),
+                text: inlineParts.join('   ·   '),
+                fontFamily: 'IBM Plex Mono',
+                fontSize: Math.max(11, Math.min(15, Math.round(shapeH * 0.24))),
+                fontWeight: 600,
+                fill: meta.inkColor,
+                maxWidth: maxLabelW,
+                maxLines: 1,
+                anchor,
+              })
+            );
+          } else {
+            const lblSize = compact ? 9 : 11;
+            const valSize = compact ? 12 : 15;
+            const stepH = compact ? 30 : 42;
+            const nameH = cfg.swatchName ? (compact ? 22 : 28) : 0;
+            const blockH = nameH + entries.length * stepH;
+            const isTop = labelPos === 'top-left' || labelPos === 'top-right';
+            let ly = isTop
+              ? el.y + Math.max(12, padX)
+              : Math.max(el.y + 12, el.y + shapeH - blockH - 14);
+
+            if (cfg.swatchName) {
+              parts.push(
+                baseSvgTextBlock({
+                  id: 'Swatch Name',
+                  x: tx,
+                  y: ly,
+                  text: cfg.swatchName,
+                  fontFamily: headingFont,
+                  fontSize: compact ? 13 : 16,
+                  fontWeight: 700,
+                  fill: meta.inkColor,
+                  maxWidth: maxLabelW,
+                  maxLines: 1,
+                  anchor,
+                })
+              );
+              ly += nameH;
+            }
+            entries.forEach((entry, lIdx) => {
+              parts.push(
+                baseSvgTextBlock({
+                  id: `Swatch ${entry.label} Label`,
+                  x: tx,
+                  y: ly,
+                  text: entry.label,
+                  fontFamily: bodyFont,
+                  fontSize: lblSize,
+                  fontWeight: 700,
+                  fill: meta.mutedInkColor,
+                  maxWidth: maxLabelW,
+                  maxLines: 1,
+                  anchor,
+                  letterSpacing: 0.8,
+                })
+              );
+              parts.push(
+                baseSvgTextBlock({
+                  id: `Swatch ${entry.label} Value ${lIdx}`,
+                  x: tx,
+                  y: ly + lblSize + 3,
+                  text: entry.value,
+                  fontFamily: 'IBM Plex Mono',
+                  fontSize: valSize,
+                  fontWeight: 700,
+                  fill: meta.inkColor,
+                  maxWidth: maxLabelW,
+                  maxLines: 1,
+                  anchor,
+                })
+              );
+              ly += stepH;
+            });
+          }
+        }
+      }
+
+      parts.push('</g>');
+      parts.push('</g>');
+      return parts.join('');
+    }
+
     const rects = computePaletteSwatchRects(cfg, el.x, el.y, el.w, el.h);
-    const clipId = `clip-pal-${cleanLayerName(el.id).replace(/[^a-zA-Z0-9_-]/g, '')}-${orderIdx}`;
-    parts.push(
-      `<defs><clipPath id="${clipId}"><rect x="${Math.round(el.x)}" y="${Math.round(el.y)}" width="${Math.round(el.w)}" height="${Math.round(el.h)}" rx="${r}" /></clipPath></defs>`
-    );
-    parts.push(`<g id="Color Palette Swatches" clip-path="url(#${clipId})">`);
+    parts.push(`<g id="Color Palette Swatches">`);
     rects.forEach((sw, sIdx) => {
       const m = sw.meta;
       const ink = sw.isCircle ? fg : m.inkColor;

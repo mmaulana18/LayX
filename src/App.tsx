@@ -83,16 +83,13 @@ import {
   ElementFillType,
   FocalPreference,
   GeneratedSlide,
-  GradientFillConfig,
-  GradientKind,
   LayoutElement,
   LayoutLocks,
   LayoutStructure,
   ProportionSystem,
   SlideArchetype,
   SlidePageNumberConfig,
-  TableStyleConfig,
-  TextCaseMode,
+  SwatchLabelPosition,
   TextDirection,
   VisualDNA,
 } from './types/layout';
@@ -102,10 +99,9 @@ import {
   resolvePalette,
   WORLD_STYLE_PRESETS,
 } from './engine/colorEngine';
-import { CURATED_FONT_PAIRINGS } from './engine/typographyEngine';
 import { GOOGLE_FONTS_CATALOG, loadAnyGoogleFont } from './engine/googleFontsCatalog';
+import { CURATED_FONT_PAIRINGS } from './engine/typographyEngine';
 import { removeImageBackground } from './engine/bgRemovalEngine';
-import { FREE_ICON_CATALOG } from './engine/freeElementCatalog';
 import { MAX_EDITABLE_SVG_COLORS, parseUploadedSvgVector } from './engine/customSvgVectorEngine';
 import {
   autoTrimImageElementCrop,
@@ -115,10 +111,11 @@ import {
   restoreSvgOriginalViewBox,
 } from './engine/assetCropEngine';
 import {
-  CURATED_PALETTE_BOX_PRESETS,
   createDefaultPaletteBoxConfig,
+  normalizeHex6,
+  subdivideBoxIntoSwatchElements,
 } from './engine/colorPaletteBoxEngine';
-import { GRADIENT_PRESETS, createDefaultGradient } from './engine/gradientEngine';
+import { PropertyInspector } from './components/PropertyInspector';
 import {
   DEFAULT_PAGE_NUMBER_CONFIG,
   computeDeckPageNumbers,
@@ -320,6 +317,7 @@ export default function App() {
     elementId: string | null;
   } | null>(null);
   const [activeRailTab, setActiveRailTab] = useState<ControlRailTab | null>(null);
+  const [showInspector, setShowInspector] = useState(true);
   const [filmstripMode, setFilmstripMode] = useState<FilmstripMode>('compact');
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [isRemovingBg, setIsRemovingBg] = useState(false);
@@ -1806,40 +1804,222 @@ export default function App() {
     [activeSlide.elements, handleUpdateElementContent, pushHistory]
   );
 
+  const handlePatchMultipleElements = useCallback(
+    (ids: string[], updater: (el: LayoutElement) => Partial<LayoutElement>) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id
+            ? {
+                ...s,
+                elements: s.elements.map((item) =>
+                  idSet.has(item.id) ? { ...item, ...updater(item) } : item
+                ),
+              }
+            : s
+        )
+      );
+    },
+    [activeSlide.id, pushHistory]
+  );
+
+  const handleConvertBoxToPalette = useCallback(
+    (elementId: string, forcedCount?: number, forcedLayout?: ColorPaletteLayoutStyle) => {
+      const target = activeSlide.elements.find((e) => e.id === elementId);
+      if (!target) return;
+      pushHistory();
+
+      const defaultRamp = createDefaultPaletteBoxConfig(activeSlide.dna.palette).colors;
+      const existingColors =
+        target.paletteBox?.colors && target.paletteBox.colors.length > 1
+          ? target.paletteBox.colors
+          : defaultRamp;
+
+      const isAlreadySingleSwatch =
+        target.boxMode === 'color-palette' && (target.paletteBox?.colors?.length || 1) === 1;
+
+      const defaultCount =
+        forcedCount !== undefined
+          ? forcedCount
+          : isAlreadySingleSwatch
+          ? 1
+          : target.w < 220 && target.h < 220
+          ? 1
+          : 5;
+
+      const paletteColors: string[] = [];
+      for (let i = 0; i < Math.max(1, Math.min(8, defaultCount)); i++) {
+        if (i === 0 && target.customBgHex && defaultCount === 1) {
+          paletteColors.push(normalizeHex6(target.customBgHex));
+        } else {
+          paletteColors.push(existingColors[i % existingColors.length]);
+        }
+      }
+
+      const inferredLayout: ColorPaletteLayoutStyle =
+        forcedLayout ||
+        target.paletteBox?.layout ||
+        (target.h > target.w * 1.35 ? 'rows' : 'columns');
+
+      const baseRadius =
+        inferredLayout === 'circles' || inferredLayout === 'pills'
+          ? 999
+          : target.cornerRadiusOverride !== undefined
+          ? target.cornerRadiusOverride
+          : 0;
+
+      const newSwatches = subdivideBoxIntoSwatchElements(
+        { x: target.x, y: target.y, w: target.w, h: target.h },
+        paletteColors,
+        {
+          layout: inferredLayout,
+          gap: target.paletteBox?.swatchGap ?? (inferredLayout === 'grid' || inferredLayout === 'circles' || inferredLayout === 'pills' ? 12 : 0),
+          radius: baseRadius,
+          showHex: target.paletteBox?.showHex ?? true,
+          showRgb: target.paletteBox?.showRgb ?? true,
+          showCmyk: target.paletteBox?.showCmyk ?? true,
+          showNames: target.paletteBox?.showNames ?? false,
+          baseZIndex: target.zIndex ?? 9,
+          tier: target.tier,
+        }
+      );
+
+      setSlides((prev) =>
+        prev.map((s) =>
+          s.id === activeSlide.id
+            ? {
+                ...s,
+                elements: s.elements.flatMap((item) =>
+                  item.id === elementId ? newSwatches : [item]
+                ),
+              }
+            : s
+        )
+      );
+      setSelectedElementIds(newSwatches.map((sw) => sw.id));
+      setShowInspector(true);
+      showToast(
+        newSwatches.length === 1
+          ? 'Shape converted to Color Swatch — customize radius, color & codes freely'
+          : `Box divided into ${newSwatches.length} independent Color Swatches — click any swatch to customize`
+      );
+    },
+    [activeSlide.dna.palette, activeSlide.elements, activeSlide.id, pushHistory, showToast]
+  );
+
+  const handleReflowSelectedSwatches = useCallback(
+    (opts: {
+      layout?: ColorPaletteLayoutStyle;
+      count?: number;
+      gap?: number;
+      radius?: number;
+      colors?: string[];
+      labelPosition?: SwatchLabelPosition;
+    }) => {
+      const selected = activeSlide.elements.filter((e) => selectedElementIds.includes(e.id));
+      if (selected.length === 0) return;
+
+      const minX = Math.min(...selected.map((e) => e.x));
+      const minY = Math.min(...selected.map((e) => e.y));
+      const maxX = Math.max(...selected.map((e) => e.x + e.w));
+      const maxY = Math.max(...selected.map((e) => e.y + e.h));
+      const area = { x: minX, y: minY, w: Math.max(80, maxX - minX), h: Math.max(80, maxY - minY) };
+
+      const first = selected[0];
+      const firstCfg = first.paletteBox || createDefaultPaletteBoxConfig(activeSlide.dna.palette);
+      const layout = opts.layout ?? firstCfg.layout ?? 'columns';
+      const gap = opts.gap ?? firstCfg.swatchGap ?? 0;
+      const radius = opts.radius ?? first.cornerRadiusOverride ?? firstCfg.swatchRadius ?? 0;
+
+      const defaultRamp = createDefaultPaletteBoxConfig(activeSlide.dna.palette).colors;
+      const currentColors =
+        opts.colors && opts.colors.length > 0
+          ? opts.colors
+          : selected.map(
+              (item) => item.paletteBox?.colors?.[0] || item.customBgHex || activeSlide.dna.palette.accent
+            );
+      const targetCount = opts.count ?? (opts.colors ? opts.colors.length : selected.length);
+      const nextColors: string[] = [];
+      for (let i = 0; i < Math.max(1, Math.min(8, targetCount)); i++) {
+        nextColors.push(currentColors[i] || defaultRamp[i % defaultRamp.length]);
+      }
+
+      const newSwatches = subdivideBoxIntoSwatchElements(area, nextColors, {
+        layout,
+        gap,
+        radius,
+        showHex: firstCfg.showHex ?? true,
+        showRgb: firstCfg.showRgb ?? true,
+        showCmyk: firstCfg.showCmyk ?? true,
+        showNames: firstCfg.showNames ?? false,
+        labelPosition: opts.labelPosition,
+        baseZIndex: Math.min(...selected.map((e) => e.zIndex ?? 9)),
+        tier: first.tier,
+      });
+
+      const oldSet = new Set(selected.map((e) => e.id));
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          let inserted = false;
+          const nextElements: LayoutElement[] = [];
+          for (const item of s.elements) {
+            if (oldSet.has(item.id)) {
+              if (!inserted) {
+                nextElements.push(...newSwatches);
+                inserted = true;
+              }
+            } else {
+              nextElements.push(item);
+            }
+          }
+          if (!inserted) nextElements.push(...newSwatches);
+          return { ...s, elements: nextElements };
+        })
+      );
+      setSelectedElementIds(newSwatches.map((sw) => sw.id));
+    },
+    [activeSlide.dna.palette, activeSlide.elements, activeSlide.id, pushHistory, selectedElementIds]
+  );
+
   const handleInsertPaletteBoxElement = useCallback(() => {
     pushHistory();
     const dims = getSlideDimensions(activeSlide.dimensions);
     const w = Math.round(dims.width * 0.62);
     const h = Math.round(dims.height * 0.48);
     const maxZ = activeSlide.elements.reduce((m, e) => Math.max(m, e.zIndex ?? (e.freeform ? 8 : 1)), 8);
-    const paletteEl: LayoutElement = {
-      id: `palette-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      role: 'text-card',
-      boxMode: 'color-palette',
-      paletteBox: createDefaultPaletteBoxConfig(activeSlide.dna.palette),
-      freeform: true,
-      zIndex: maxZ + 1,
-      tier: 'secondary',
-      hierarchyTag: 'Brand · Color Palette',
-      weightScore: 3,
-      x: Math.round((dims.width - w) / 2),
-      y: Math.round((dims.height - h) / 2),
-      w,
-      h,
-      fillType: 'surface',
-      hideHexBadge: true,
-      content: {
-        title: 'Brand Color Palette',
+    const defaultColors = createDefaultPaletteBoxConfig(activeSlide.dna.palette).colors;
+    const swatches = subdivideBoxIntoSwatchElements(
+      {
+        x: Math.round((dims.width - w) / 2),
+        y: Math.round((dims.height - h) / 2),
+        w,
+        h,
       },
-    };
+      defaultColors,
+      {
+        layout: 'columns',
+        gap: 0,
+        radius: 0,
+        showHex: true,
+        showRgb: true,
+        showCmyk: true,
+        baseZIndex: maxZ + 1,
+        tier: 'secondary',
+      }
+    );
     setSlides((prev) =>
       prev.map((s) =>
-        s.id === activeSlide.id ? { ...s, elements: [...s.elements, paletteEl] } : s
+        s.id === activeSlide.id ? { ...s, elements: [...s.elements, ...swatches] } : s
       )
     );
-    setSelectedElementId(paletteEl.id);
-    showToast('Inserted Brand Color Palette (Auto HEX / RGB / CMYK)');
-  }, [activeSlide.dimensions, activeSlide.dna.palette, activeSlide.elements, activeSlide.id, pushHistory, setSelectedElementId, showToast]);
+    setSelectedElementIds(swatches.map((sw) => sw.id));
+    setShowInspector(true);
+    showToast('Inserted 5 editable Color Swatches — customize each shape freely');
+  }, [activeSlide.dimensions, activeSlide.dna.palette, activeSlide.elements, activeSlide.id, pushHistory, showToast]);
 
   const handleInsertChartKind = useCallback(
     (kind: Exclude<ChartKind, 'custom-svg'>) => {
@@ -3068,173 +3248,68 @@ export default function App() {
           />
 
           <main className="flex-1 flex flex-col min-w-0 min-h-0">
-            {/* CONTEXTUAL TOP BAR ABOVE CANVAS: Multi-Select Bar, Single Element Editor, or Quiet Slide Info */}
-            <div className="shrink-0 bg-bg border-b border-border px-4 py-1.5 min-h-[44px] flex items-center justify-between gap-3">
+            {/* SLIM FIGMA-STYLE SINGLE-ROW TOP BAR (Details live in Right Properties Inspector) */}
+            <div className="shrink-0 bg-bg border-b border-border px-4 h-[42px] flex items-center justify-between gap-3">
               {viewMode === 'canvas' && selectedElementIds.length > 1 ? (
-                <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-select-soft text-select-text font-semibold text-[11.5px]">
-                      {selectedElementIds.length} Objects Selected
+                <div className="w-full flex items-center justify-between gap-2 text-[12px]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-2 py-0.5 rounded bg-select-soft text-select-text font-semibold text-[11px] whitespace-nowrap">
+                      {selectedElementIds.length} Selected
                     </span>
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={handleGroupSelected}
-                        title="Group Selected Objects (Cmd/Ctrl+G)"
-                        className="h-7 px-2 rounded bg-subtle border border-border text-fg hover:bg-muted flex items-center gap-1 text-[11px] font-medium"
-                      >
-                        <Group className="w-3.5 h-3.5" />
-                        <span>Group</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleUngroupSelected}
-                        title="Ungroup Selected Objects (Cmd/Ctrl+Shift+G)"
-                        className="h-7 px-2 rounded bg-subtle border border-border text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 text-[11px] font-medium"
-                      >
-                        <Ungroup className="w-3.5 h-3.5" />
-                        <span>Ungroup</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={handleGroupSelected}
+                      title="Group Selected Objects (Cmd/Ctrl+G)"
+                      className="h-7 px-2 rounded bg-subtle border border-border text-fg hover:bg-muted flex items-center gap-1 text-[11px] font-medium whitespace-nowrap"
+                    >
+                      <Group className="w-3.5 h-3.5" />
+                      <span>Group</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleUngroupSelected}
+                      title="Ungroup Selected Objects (Cmd/Ctrl+Shift+G)"
+                      className="h-7 px-2 rounded bg-subtle border border-border text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 text-[11px] font-medium whitespace-nowrap"
+                    >
+                      <Ungroup className="w-3.5 h-3.5" />
+                      <span>Ungroup</span>
+                    </button>
                   </div>
 
-                  {/* Alignment & Distribution */}
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleAlignElements('left')}
-                        title="Align Left"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <AlignStartVertical className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAlignElements('center-h')}
-                        title="Align Horizontal Center"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <AlignCenterVertical className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAlignElements('right')}
-                        title="Align Right"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <AlignEndVertical className="w-3.5 h-3.5" />
-                      </button>
-                      <div className="w-px h-4 bg-border mx-0.5" />
-                      <button
-                        type="button"
-                        onClick={() => handleAlignElements('top')}
-                        title="Align Top"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <AlignStartHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAlignElements('center-v')}
-                        title="Align Vertical Middle"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <AlignCenterHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAlignElements('bottom')}
-                        title="Align Bottom"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <AlignEndHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                      {selectedElementIds.length >= 3 && (
-                        <>
-                          <div className="w-px h-4 bg-border mx-0.5" />
-                          <button
-                            type="button"
-                            onClick={() => handleAlignElements('distribute-h')}
-                            title="Distribute Horizontally"
-                            className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                          >
-                            <AlignHorizontalSpaceAround className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleAlignElements('distribute-v')}
-                            title="Distribute Vertically"
-                            className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                          >
-                            <AlignVerticalSpaceAround className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      )}
-                    </div>
-
-                    {/* Full Arrangement */}
-                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleArrangeElements('front')}
-                        title="Bring to Front"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <ArrowUpToLine className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleArrangeElements('forward')}
-                        title="Bring Forward"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleArrangeElements('backward')}
-                        title="Send Backward"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleArrangeElements('back')}
-                        title="Send to Back"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <ArrowDownToLine className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Right Actions */}
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={handleDuplicateSelected}
-                      title="Duplicate Selected (Cmd/Ctrl+D)"
-                      className="h-7 px-2 rounded bg-subtle text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 text-[11px]"
+                      title="Duplicate Selected"
+                      className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-fg hover:bg-muted"
                     >
                       <CopyPlus className="w-3.5 h-3.5" />
-                      <span>Duplicate</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleDeleteSelected}
-                      title="Delete Selected (Delete)"
-                      className="h-7 px-2 rounded bg-subtle text-fg-muted hover:text-danger hover:bg-muted flex items-center gap-1 text-[11px]"
+                      title="Delete Selected"
+                      className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-danger hover:bg-muted"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>Delete</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowInspector((prev) => !prev)}
+                      title={showInspector ? 'Hide Properties Inspector' : 'Show Properties Inspector'}
+                      className={`h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
+                        showInspector
+                          ? 'bg-inverse text-inverse-fg border-inverse'
+                          : 'bg-subtle border-border text-fg-muted hover:text-fg'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      <span>Inspect</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setSelectedElementIds([])}
-                      title="Clear Selection"
+                      title="Clear selection"
                       className="h-7 w-7 flex items-center justify-center rounded text-fg-subtle hover:text-fg hover:bg-subtle"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -3242,1376 +3317,100 @@ export default function App() {
                   </div>
                 </div>
               ) : viewMode === 'canvas' && selectedElement ? (
-                <div className="w-full flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[12px]">
-                  {/* Left: Element tag + X/Y/W/H */}
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-semibold text-fg whitespace-nowrap">
-                      {selectedElement.hierarchyTag}
+                <div className="w-full flex items-center justify-between gap-2 text-[12px]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-semibold text-fg truncate max-w-[160px]">
+                      {selectedElement.boxMode === 'color-palette'
+                        ? selectedElement.paletteBox?.swatchName || 'Color Swatch'
+                        : selectedElement.hierarchyTag}
                     </span>
 
-                    <div className="flex items-center gap-1 font-studio-mono text-[11px]">
-                      {(
-                        [
-                          { key: 'x', label: 'X', val: selectedElement.x },
-                          { key: 'y', label: 'Y', val: selectedElement.y },
-                          { key: 'w', label: 'W', val: selectedElement.w },
-                          { key: 'h', label: 'H', val: selectedElement.h },
-                        ] as { key: 'x' | 'y' | 'w' | 'h'; label: string; val: number }[]
-                      ).map((dim) => (
-                        <label
-                          key={dim.key}
-                          className="flex items-center gap-1 px-1.5 h-7 rounded bg-subtle border border-border"
-                        >
-                          <span className="text-fg-subtle">{dim.label}</span>
-                          <input
-                            type="number"
-                            value={Math.round(dim.val)}
-                            onChange={(e) =>
-                              handleNumericGeometryChange(
-                                selectedElement.id,
-                                dim.key,
-                                Number(e.target.value)
-                              )
-                            }
-                            className="w-10 bg-transparent text-fg outline-none tabular-nums"
-                          />
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Center: Font · Size · Case · Weight · Track · Lead · Align · Radius */}
-                  {selectedElement.role !== 'custom-svg' && selectedElement.role !== 'free-icon' && (
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <select
-                      value={selectedElement.headingFontOverride || ''}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw.startsWith('pairing:')) {
-                          const pId = raw.slice(8);
-                          const found = CURATED_FONT_PAIRINGS.find((p) => p.id === pId);
-                          if (found) {
-                            handlePatchElement(selectedElement.id, {
-                              headingFontOverride: found.heading,
-                              bodyFontOverride: found.body,
-                            });
-                          }
-                          return;
-                        }
-                        const v = raw || undefined;
-                        handlePatchElement(selectedElement.id, {
-                          headingFontOverride: v,
-                          bodyFontOverride: v,
-                        });
-                      }}
-                      title="Per-Element Font or Recommended Bento/Editorial Pairing"
-                      className="h-7 px-2 rounded bg-subtle border border-border text-[11.5px] text-fg outline-none max-w-[152px]"
-                    >
-                      <option value="">Deck Font</option>
-                      <optgroup label="Recommended Pairings">
-                        {CURATED_FONT_PAIRINGS.map((p) => (
-                          <option key={`pair-${p.id}`} value={`pairing:${p.id}`}>
-                            ★ {p.heading} + {p.body}
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label="All Google Fonts">
-                        {elementFontChoices.map((font) => (
-                          <option key={font} value={font}>
-                            {font}
-                          </option>
-                        ))}
-                      </optgroup>
-                    </select>
-
-                    {/* Detach / Move Recommended Text out of Bento or Editorial box */}
-                    {selectedElement.boxMode !== 'photo-frame' &&
-                      selectedElement.boxMode !== 'color-palette' &&
+                    {selectedElement.role !== 'free-icon' &&
+                      selectedElement.role !== 'custom-svg' &&
                       selectedElement.role !== 'comparison-table' &&
-                      selectedElement.role !== 'chart-bars' &&
-                      !selectedElement.id.startsWith('detached-text-') && (
-                        <button
-                          type="button"
-                          onClick={() => handleDetachElementText(selectedElement.id)}
-                          title="Detach text into a freeform movable text layer"
-                          className="h-7 px-2 rounded bg-subtle border border-border text-[11px] font-medium text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 whitespace-nowrap"
-                        >
-                          <MoveUpRight className="w-3 h-3" />
-                          <span>Move Text</span>
-                        </button>
-                      )}
-
-                    {/* Font Scale Stepper */}
-                    <div className="flex items-center h-7 rounded bg-subtle border border-border px-0.5">
-                      <button
-                        type="button"
-                        title="Decrease Font Size"
-                        onClick={() =>
-                          handlePatchElement(selectedElement.id, {
-                            fontScale: Number(
-                              clamp((selectedElement.fontScale ?? 1) - 0.1, 0.6, 1.8).toFixed(2)
-                            ),
-                          })
-                        }
-                        className="h-6 px-1.5 text-[11px] font-medium text-fg-muted hover:text-fg rounded"
-                      >
-                        A-
-                      </button>
-                      <button
-                        type="button"
-                        title="Reset Font Scale"
-                        onClick={() => handlePatchElement(selectedElement.id, { fontScale: 1 })}
-                        className="h-6 px-1 font-studio-mono text-[10.5px] tabular-nums text-fg"
-                      >
-                        {Math.round((selectedElement.fontScale ?? 1) * 100)}%
-                      </button>
-                      <button
-                        type="button"
-                        title="Increase Font Size"
-                        onClick={() =>
-                          handlePatchElement(selectedElement.id, {
-                            fontScale: Number(
-                              clamp((selectedElement.fontScale ?? 1) + 0.1, 0.6, 1.8).toFixed(2)
-                            ),
-                          })
-                        }
-                        className="h-6 px-1.5 text-[11px] font-medium text-fg-muted hover:text-fg rounded"
-                      >
-                        A+
-                      </button>
-                    </div>
-
-                    {/* Text Case */}
-                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                      {(
-                        [
-                          { id: 'none', label: 'Aa', title: 'Normal Case' },
-                          { id: 'uppercase', label: 'AA', title: 'UPPERCASE' },
-                          { id: 'capitalize', label: 'Tt', title: 'Title Case' },
-                          { id: 'lowercase', label: 'aa', title: 'lowercase' },
-                        ] as { id: TextCaseMode; label: string; title: string }[]
-                      ).map((opt) => {
-                        const active = (selectedElement.textTransform || 'none') === opt.id;
-                        return (
+                      selectedElement.role !== 'chart-bars' && (
+                        <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5 shrink-0">
                           <button
-                            key={opt.id}
                             type="button"
-                            title={opt.title}
                             onClick={() =>
-                              handlePatchElement(selectedElement.id, { textTransform: opt.id })
+                              handlePatchElement(selectedElement.id, { boxMode: 'shape' })
                             }
-                            className={`h-6 px-1.5 text-[10.5px] font-semibold rounded transition-colors ${
-                              active
+                            title="Content / Shape container"
+                            className={`h-6 px-2 rounded flex items-center gap-1 text-[11px] font-medium transition-colors ${
+                              selectedElement.boxMode !== 'photo-frame' &&
+                              selectedElement.boxMode !== 'color-palette'
                                 ? 'bg-surface text-fg shadow-xs'
                                 : 'text-fg-muted hover:text-fg'
                             }`}
                           >
-                            {opt.label}
+                            <Square className="w-3 h-3" />
+                            <span>Shape</span>
                           </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Bold / Italic / Underline */}
-                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                      <button
-                        type="button"
-                        title="Bold"
-                        onClick={() =>
-                          handlePatchElement(selectedElement.id, {
-                            fontWeightOverride:
-                              selectedElement.fontWeightOverride === 'bold' ? 'normal' : 'bold',
-                          })
-                        }
-                        className={`h-6 w-6 flex items-center justify-center rounded ${
-                          selectedElement.fontWeightOverride === 'bold'
-                            ? 'bg-surface text-fg shadow-xs'
-                            : 'text-fg-muted hover:text-fg'
-                        }`}
-                      >
-                        <Bold className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Italic"
-                        onClick={() =>
-                          handlePatchElement(selectedElement.id, {
-                            fontStyleOverride:
-                              selectedElement.fontStyleOverride === 'italic' ? 'normal' : 'italic',
-                          })
-                        }
-                        className={`h-6 w-6 flex items-center justify-center rounded ${
-                          selectedElement.fontStyleOverride === 'italic'
-                            ? 'bg-surface text-fg shadow-xs'
-                            : 'text-fg-muted hover:text-fg'
-                        }`}
-                      >
-                        <Italic className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Underline"
-                        onClick={() =>
-                          handlePatchElement(selectedElement.id, {
-                            textDecorationOverride:
-                              selectedElement.textDecorationOverride === 'underline'
-                                ? 'none'
-                                : 'underline',
-                          })
-                        }
-                        className={`h-6 w-6 flex items-center justify-center rounded ${
-                          selectedElement.textDecorationOverride === 'underline'
-                            ? 'bg-surface text-fg shadow-xs'
-                            : 'text-fg-muted hover:text-fg'
-                        }`}
-                      >
-                        <Underline className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    {/* Tracking & Leading */}
-                    <select
-                      value={
-                        selectedElement.letterSpacingOverride !== undefined
-                          ? String(selectedElement.letterSpacingOverride)
-                          : ''
-                      }
-                      onChange={(e) =>
-                        handlePatchElement(selectedElement.id, {
-                          letterSpacingOverride:
-                            e.target.value === '' ? undefined : Number(e.target.value),
-                        })
-                      }
-                      title="Letter Spacing"
-                      className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
-                    >
-                      <option value="">Track</option>
-                      <option value="-0.04">Tight</option>
-                      <option value="0">Normal</option>
-                      <option value="0.06">Wide</option>
-                      <option value="0.14">Ultra</option>
-                    </select>
-
-                    <select
-                      value={
-                        selectedElement.lineHeightOverride !== undefined
-                          ? String(selectedElement.lineHeightOverride)
-                          : ''
-                      }
-                      onChange={(e) =>
-                        handlePatchElement(selectedElement.id, {
-                          lineHeightOverride:
-                            e.target.value === '' ? undefined : Number(e.target.value),
-                        })
-                      }
-                      title="Line Height"
-                      className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
-                    >
-                      <option value="">Lead</option>
-                      <option value="1.05">1.05×</option>
-                      <option value="1.25">1.25×</option>
-                      <option value="1.5">1.50×</option>
-                      <option value="1.75">1.75×</option>
-                    </select>
-
-                    {/* Align Horizontal */}
-                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                      {(
-                        [
-                          { id: 'left', Icon: AlignLeft },
-                          { id: 'center', Icon: AlignCenter },
-                          { id: 'right', Icon: AlignRight },
-                        ] as const
-                      ).map(({ id, Icon }) => {
-                        const active = (selectedElement.align || 'left') === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            title={`Align Horizontal: ${id}`}
-                            onClick={() => handlePatchElement(selectedElement.id, { align: id })}
-                            className={`h-6 w-6 flex items-center justify-center rounded ${
-                              active ? 'bg-surface text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
-                            }`}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Align Vertical (Text Position Top / Middle / Bottom) */}
-                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                      {(
-                        [
-                          { id: 'top', label: 'Top', Icon: AlignVerticalJustifyStart },
-                          { id: 'center', label: 'Middle', Icon: AlignVerticalJustifyCenter },
-                          { id: 'bottom', label: 'Bottom', Icon: AlignVerticalJustifyEnd },
-                        ] as const
-                      ).map(({ id, label, Icon }) => {
-                        const active = selectedElement.vAlign === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            title={`Text Position: ${label} (click again for auto)`}
-                            onClick={() =>
-                              handlePatchElement(selectedElement.id, {
-                                vAlign: active ? undefined : id,
-                              })
-                            }
-                            className={`h-6 w-6 flex items-center justify-center rounded ${
-                              active ? 'bg-surface text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
-                            }`}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Free Text Offset (dX / dY inside box) */}
-                    <div
-                      title="Nudge text position inside box (px)"
-                      className="flex items-center gap-1 px-1.5 h-7 rounded bg-subtle border border-border font-studio-mono text-[10.5px]"
-                    >
-                      <span className="text-fg-subtle">dX</span>
-                      <input
-                        type="number"
-                        step={8}
-                        min={-400}
-                        max={400}
-                        value={selectedElement.textOffsetX || 0}
-                        onChange={(e) =>
-                          handlePatchElement(selectedElement.id, {
-                            textOffsetX: clamp(Number(e.target.value) || 0, -400, 400),
-                          })
-                        }
-                        className="w-8 bg-transparent text-fg outline-none tabular-nums"
-                      />
-                      <span className="text-fg-subtle">dY</span>
-                      <input
-                        type="number"
-                        step={8}
-                        min={-400}
-                        max={400}
-                        value={selectedElement.textOffsetY || 0}
-                        onChange={(e) =>
-                          handlePatchElement(selectedElement.id, {
-                            textOffsetY: clamp(Number(e.target.value) || 0, -400, 400),
-                          })
-                        }
-                        className="w-8 bg-transparent text-fg outline-none tabular-nums"
-                      />
-                    </div>
-
-                    {/* Radius */}
-                    <label
-                      title="Corner Radius"
-                      className="flex items-center gap-1 px-1.5 h-7 rounded bg-subtle border border-border font-studio-mono text-[11px]"
-                    >
-                      <span className="text-fg-subtle">R</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={48}
-                        value={
-                          selectedElement.cornerRadiusOverride !== undefined
-                            ? selectedElement.cornerRadiusOverride
-                            : activeSlide.dna.cornerRadius
-                        }
-                        onChange={(e) =>
-                          handlePatchElement(selectedElement.id, {
-                            cornerRadiusOverride: clamp(Number(e.target.value) || 0, 0, 48),
-                          })
-                        }
-                        className="w-8 bg-transparent text-fg outline-none tabular-nums"
-                      />
-                    </label>
-                  </div>
-                  )}
-
-                  {/* Right: Box Mode (Shape | Photo | Palette) + Palette/Table/Gradient/Fill + Arrange + Dup/Del */}
-                  <div className="flex items-center gap-1 flex-wrap shrink-0">
-                    {/* Box Mode: Shape | Photo Frame | Color Palette */}
-                    {selectedElement.role !== 'custom-svg' &&
-                      selectedElement.role !== 'free-icon' &&
-                      (() => {
-                        const isPaletteMode = selectedElement.boxMode === 'color-palette';
-                        const isPhotoMode =
-                          !isPaletteMode &&
-                          (selectedElement.boxMode === 'photo-frame' ||
-                            (selectedElement.boxMode !== 'shape' &&
-                              selectedElement.role === 'media-placeholder'));
-                        const activePaletteBox =
-                          selectedElement.paletteBox ||
-                          createDefaultPaletteBoxConfig(activeSlide.dna.palette);
-                        return (
-                          <div className="flex items-center gap-1 mr-1 flex-wrap">
-                            <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handlePatchElement(selectedElement.id, { boxMode: 'shape' })
-                                }
-                                title="Use box as editable text/shape container"
-                                className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
-                                  !isPhotoMode && !isPaletteMode
-                                    ? 'bg-surface text-fg shadow-xs'
-                                    : 'text-fg-muted hover:text-fg'
-                                }`}
-                              >
-                                <Square className="w-3 h-3" />
-                                <span>Shape</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  handlePatchElement(selectedElement.id, { boxMode: 'photo-frame' });
-                                  showToast('Box switched to Photo Frame — drag & drop an image onto it');
-                                }}
-                                title="Convert box into drag-and-drop Photo Frame"
-                                className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
-                                  isPhotoMode
-                                    ? 'bg-select text-select-fg shadow-xs'
-                                    : 'text-fg-muted hover:text-fg'
-                                }`}
-                              >
-                                <ImageIcon className="w-3 h-3" />
-                                <span>Photo</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  handlePatchElement(selectedElement.id, {
-                                    boxMode: 'color-palette',
-                                    paletteBox:
-                                      selectedElement.paletteBox ||
-                                      createDefaultPaletteBoxConfig(activeSlide.dna.palette),
-                                  });
-                                  showToast(
-                                    'Switched to Color Palette Mode — auto HEX, RGB & CMYK swatches'
-                                  );
-                                }}
-                                title="Convert box into customizable Brand Color Palette (auto HEX/RGB/CMYK)"
-                                className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors ${
-                                  isPaletteMode
-                                    ? 'bg-inverse text-inverse-fg shadow-xs'
-                                    : 'text-fg-muted hover:text-fg'
-                                }`}
-                              >
-                                <Palette className="w-3 h-3" />
-                                <span>Palette</span>
-                              </button>
-                            </div>
-
-                            {/* INLINE BRAND COLOR PALETTE CUSTOMIZER */}
-                            {isPaletteMode && (
-                              <div className="flex items-center gap-1 flex-wrap pl-1 border-l border-border">
-                                <select
-                                  value={activePaletteBox.layout}
-                                  onChange={(e) =>
-                                    handlePatchElement(selectedElement.id, {
-                                      paletteBox: {
-                                        ...activePaletteBox,
-                                        layout: e.target.value as ColorPaletteLayoutStyle,
-                                      },
-                                    })
-                                  }
-                                  title="Color Palette Shape / Layout"
-                                  className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
-                                >
-                                  <option value="columns">Columns</option>
-                                  <option value="rows">Rows</option>
-                                  <option value="grid">Grid</option>
-                                  <option value="circles">Circles</option>
-                                  <option value="pills">Pills</option>
-                                  <option value="hero-accent">Hero + Strip</option>
-                                </select>
-
-                                <select
-                                  value=""
-                                  onChange={(e) => {
-                                    const v = e.target.value;
-                                    if (!v) return;
-                                    if (v === '__deck__') {
-                                      handlePatchElement(selectedElement.id, {
-                                        paletteBox: {
-                                          ...activePaletteBox,
-                                          colors: createDefaultPaletteBoxConfig(
-                                            activeSlide.dna.palette
-                                          ).colors,
-                                        },
-                                      });
-                                      return;
-                                    }
-                                    const preset = CURATED_PALETTE_BOX_PRESETS.find(
-                                      (p) => p.name === v
-                                    );
-                                    if (preset) {
-                                      handlePatchElement(selectedElement.id, {
-                                        paletteBox: {
-                                          ...activePaletteBox,
-                                          colors: [...preset.colors],
-                                        },
-                                      });
-                                    }
-                                  }}
-                                  title="Load Palette Preset"
-                                  className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
-                                >
-                                  <option value="">Presets…</option>
-                                  <option value="__deck__">Sync Deck Palette</option>
-                                  {CURATED_PALETTE_BOX_PRESETS.map((p) => (
-                                    <option key={p.name} value={p.name}>
-                                      {p.name}
-                                    </option>
-                                  ))}
-                                </select>
-
-                                {/* Editable Swatch Color Pickers */}
-                                <div className="flex items-center gap-0.5">
-                                  {activePaletteBox.colors.map((hex, sIdx) => (
-                                    <label
-                                      key={sIdx}
-                                      title={`Swatch ${sIdx + 1}: ${hex} (click to pick color)`}
-                                      className="h-6 w-6 rounded border border-border bg-subtle flex items-center justify-center cursor-pointer overflow-hidden"
-                                    >
-                                      <input
-                                        type="color"
-                                        value={/^#[0-9A-Fa-f]{6}$/.test(hex) ? hex : '#1883FF'}
-                                        onChange={(e) => {
-                                          const next = [...activePaletteBox.colors];
-                                          next[sIdx] = e.target.value.toUpperCase();
-                                          handlePatchElement(selectedElement.id, {
-                                            paletteBox: { ...activePaletteBox, colors: next },
-                                          });
-                                        }}
-                                        className="w-5 h-5 border-0 bg-transparent cursor-pointer p-0"
-                                      />
-                                    </label>
-                                  ))}
-                                  {activePaletteBox.colors.length < 8 && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handlePatchElement(selectedElement.id, {
-                                          paletteBox: {
-                                            ...activePaletteBox,
-                                            colors: [
-                                              ...activePaletteBox.colors,
-                                              activeSlide.dna.palette.accent,
-                                            ],
-                                          },
-                                        })
-                                      }
-                                      title="Add swatch color"
-                                      className="h-6 w-6 rounded border border-dashed border-border-strong text-fg-muted hover:text-fg text-[12px] font-bold flex items-center justify-center"
-                                    >
-                                      +
-                                    </button>
-                                  )}
-                                  {activePaletteBox.colors.length > 2 && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handlePatchElement(selectedElement.id, {
-                                          paletteBox: {
-                                            ...activePaletteBox,
-                                            colors: activePaletteBox.colors.slice(0, -1),
-                                          },
-                                        })
-                                      }
-                                      title="Remove last swatch"
-                                      className="h-6 w-5 rounded bg-subtle text-fg-muted hover:text-danger text-[11px] flex items-center justify-center"
-                                    >
-                                      −
-                                    </button>
-                                  )}
-                                </div>
-
-                                {/* HEX / RGB / CMYK Auto-Code Toggles */}
-                                <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5 text-[10px] font-studio-mono">
-                                  {(
-                                    [
-                                      { key: 'showHex', label: 'HEX' },
-                                      { key: 'showRgb', label: 'RGB' },
-                                      { key: 'showCmyk', label: 'CMYK' },
-                                    ] as const
-                                  ).map((codeOpt) => {
-                                    const on = activePaletteBox[codeOpt.key];
-                                    return (
-                                      <button
-                                        key={codeOpt.key}
-                                        type="button"
-                                        onClick={() =>
-                                          handlePatchElement(selectedElement.id, {
-                                            paletteBox: {
-                                              ...activePaletteBox,
-                                              [codeOpt.key]: !on,
-                                            },
-                                          })
-                                        }
-                                        className={`h-6 px-1.5 rounded transition-colors ${
-                                          on
-                                            ? 'bg-surface text-fg font-semibold shadow-xs'
-                                            : 'text-fg-subtle hover:text-fg'
-                                        }`}
-                                      >
-                                        {codeOpt.label}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-
-                                <label
-                                  title="Swatch Gap (px)"
-                                  className="flex items-center gap-0.5 px-1.5 h-7 rounded bg-subtle border border-border font-studio-mono text-[10.5px]"
-                                >
-                                  <span className="text-fg-subtle">Gap</span>
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    max={32}
-                                    step={4}
-                                    value={activePaletteBox.swatchGap ?? 0}
-                                    onChange={(e) =>
-                                      handlePatchElement(selectedElement.id, {
-                                        paletteBox: {
-                                          ...activePaletteBox,
-                                          swatchGap: clamp(Number(e.target.value) || 0, 0, 32),
-                                        },
-                                      })
-                                    }
-                                    className="w-7 bg-transparent text-fg outline-none tabular-nums"
-                                  />
-                                </label>
-                              </div>
-                            )}
-
-                            {isPhotoMode && (
-                              <>
-                                <label className="h-7 px-2 rounded bg-select-soft text-select-text text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:opacity-90">
-                                  <ImageIcon className="w-3 h-3" />
-                                  <span>
-                                    {selectedElement.content.customImageDataUrl ? 'Replace' : 'Upload'}
-                                  </span>
-                                  <input
-                                    type="file"
-                                    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-                                    className="hidden"
-                                    onChange={(e) => {
-                                      const file = e.target.files?.[0];
-                                      if (!file) return;
-                                      const reader = new FileReader();
-                                      reader.onload = () => {
-                                        if (typeof reader.result === 'string') {
-                                          handleUpdateElementContent(selectedElement.id, {
-                                            customImageDataUrl: reader.result,
-                                            originalImageDataUrl: reader.result,
-                                            bgRemoved: false,
-                                            mediaLabel: file.name,
-                                          });
-                                          showToast(`Placed photo "${file.name}"`);
-                                        }
-                                      };
-                                      reader.readAsDataURL(file);
-                                      e.target.value = '';
-                                    }}
-                                  />
-                                </label>
-
-                                {selectedElement.content.customImageDataUrl && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={isRemovingBg}
-                                      onClick={() =>
-                                        handleRunRemoveBg(
-                                          selectedElement.id,
-                                          selectedElement.content.bgRemoveTolerance || 34
-                                        )
-                                      }
-                                      title="Auto Remove Background (client-side transparent PNG cutout)"
-                                      className={`h-7 px-2 rounded text-[11px] font-semibold flex items-center gap-1 transition-colors ${
-                                        selectedElement.content.bgRemoved
-                                          ? 'bg-emerald-600 text-white hover:opacity-90'
-                                          : 'bg-subtle border border-border text-fg hover:bg-muted'
-                                      } disabled:opacity-50`}
-                                    >
-                                      <Wand2 className="w-3 h-3" />
-                                      <span>{isRemovingBg ? 'Cutting...' : 'Remove BG'}</span>
-                                    </button>
-
-                                    {selectedElement.content.bgRemoved && (
-                                      <>
-                                        <select
-                                          value={selectedElement.content.bgRemoveTolerance || 34}
-                                          onChange={(e) =>
-                                            handleRunRemoveBg(
-                                              selectedElement.id,
-                                              Number(e.target.value)
-                                            )
-                                          }
-                                          title="Background Cutout Sensitivity"
-                                          className="h-7 px-1 rounded bg-subtle border border-border text-[10.5px] text-fg outline-none"
-                                        >
-                                          <option value={22}>Soft</option>
-                                          <option value={34}>Med</option>
-                                          <option value={48}>Strong</option>
-                                          <option value={64}>Max</option>
-                                        </select>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleRestoreBg(selectedElement.id)}
-                                          title="Restore original photo background"
-                                          className="h-7 w-7 flex items-center justify-center rounded bg-subtle border border-border text-fg-muted hover:text-fg"
-                                        >
-                                          <RotateCcw className="w-3 h-3" />
-                                        </button>
-                                      </>
-                                    )}
-
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handlePatchElement(selectedElement.id, {
-                                          photoFit:
-                                            selectedElement.photoFit === 'contain'
-                                              ? 'cover'
-                                              : 'contain',
-                                        })
-                                      }
-                                      title="Toggle Cover / Fit framing"
-                                      className="h-7 px-2 rounded bg-subtle border border-border text-[11px] font-medium text-fg-muted hover:text-fg"
-                                    >
-                                      {selectedElement.photoFit === 'contain' ? 'Fit' : 'Cover'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleUpdateElementContent(selectedElement.id, {
-                                          customImageDataUrl: undefined,
-                                          originalImageDataUrl: undefined,
-                                          bgRemoved: false,
-                                        })
-                                      }
-                                      title="Clear uploaded photo"
-                                      className="h-7 px-1.5 rounded bg-subtle text-fg-muted hover:text-danger text-[11px]"
-                                    >
-                                      Clear
-                                    </button>
-                                  </>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        );
-                      })()}
-
-                    {/* INLINE TABLE CUSTOMIZER when comparison-table is selected */}
-                    {selectedElement.role === 'comparison-table' &&
-                      selectedElement.boxMode !== 'photo-frame' &&
-                      selectedElement.boxMode !== 'color-palette' &&
-                      (() => {
-                        const ts: TableStyleConfig = {
-                          headerVariant: 'tinted',
-                          striped: true,
-                          bordered: true,
-                          ...(selectedElement.tableStyle || {}),
-                        };
-                        return (
-                          <div className="flex items-center gap-1 pr-1.5 mr-1 border-r border-border flex-wrap">
-                            <span className="text-[10.5px] font-semibold text-fg-subtle flex items-center gap-1">
-                              <Table2 className="w-3 h-3" />
-                              Table
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateTableStructure(selectedElement.id, 'add-row')}
-                              className="h-7 px-1.5 rounded bg-subtle border border-border text-[10.5px] font-medium text-fg hover:bg-muted"
-                            >
-                              +Row
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateTableStructure(selectedElement.id, 'del-row')}
-                              className="h-7 px-1.5 rounded bg-subtle border border-border text-[10.5px] font-medium text-fg-muted hover:text-danger"
-                            >
-                              −Row
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateTableStructure(selectedElement.id, 'add-col')}
-                              className="h-7 px-1.5 rounded bg-subtle border border-border text-[10.5px] font-medium text-fg hover:bg-muted"
-                            >
-                              +Col
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateTableStructure(selectedElement.id, 'del-col')}
-                              className="h-7 px-1.5 rounded bg-subtle border border-border text-[10.5px] font-medium text-fg-muted hover:text-danger"
-                            >
-                              −Col
-                            </button>
-                            <select
-                              value={ts.headerVariant}
-                              onChange={(e) =>
-                                handlePatchElement(selectedElement.id, {
-                                  tableStyle: {
-                                    ...ts,
-                                    headerVariant: e.target.value as TableStyleConfig['headerVariant'],
-                                  },
-                                })
-                              }
-                              title="Table Header Style"
-                              className="h-7 px-1.5 rounded bg-subtle border border-border text-[10.5px] text-fg outline-none"
-                            >
-                              <option value="minimal">Hdr: Minimal</option>
-                              <option value="tinted">Hdr: Tinted</option>
-                              <option value="accent">Hdr: Accent</option>
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handlePatchElement(selectedElement.id, {
-                                  tableStyle: { ...ts, striped: !ts.striped },
-                                })
-                              }
-                              className={`h-7 px-1.5 rounded border text-[10.5px] font-medium ${
-                                ts.striped
-                                  ? 'bg-inverse text-inverse-fg border-inverse'
-                                  : 'bg-subtle border-border text-fg-muted'
-                              }`}
-                            >
-                              Stripes
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handlePatchElement(selectedElement.id, {
-                                  tableStyle: { ...ts, bordered: !ts.bordered },
-                                })
-                              }
-                              className={`h-7 px-1.5 rounded border text-[10.5px] font-medium ${
-                                ts.bordered
-                                  ? 'bg-inverse text-inverse-fg border-inverse'
-                                  : 'bg-subtle border-border text-fg-muted'
-                              }`}
-                            >
-                              Borders
-                            </button>
-                          </div>
-                        );
-                      })()}
-
-                    {/* Free Icon Picker + Color when a free-icon is selected */}
-                    {selectedElement.role === 'free-icon' && (
-                      <div className="flex items-center gap-1 mr-1">
-                        <select
-                          value={selectedElement.content.freeIconId || 'sparkle'}
-                          onChange={(e) =>
-                            handleUpdateElementContent(selectedElement.id, {
-                              freeIconId: e.target.value,
-                            })
-                          }
-                          title="Choose Icon"
-                          className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
-                        >
-                          {FREE_ICON_CATALOG.map((ic) => (
-                            <option key={ic.id} value={ic.id}>
-                              {ic.label}
-                            </option>
-                          ))}
-                        </select>
-                        <label
-                          title="Icon Color"
-                          className="h-7 px-1.5 rounded bg-subtle border border-border flex items-center gap-1 cursor-pointer"
-                        >
-                          <input
-                            type="color"
-                            value={selectedElement.textColorOverride || activeSlide.dna.palette.accent}
-                            onChange={(e) =>
-                              handlePatchElement(selectedElement.id, {
-                                textColorOverride: e.target.value.toUpperCase(),
-                              })
-                            }
-                            className="w-4 h-4 rounded border-0 bg-transparent cursor-pointer p-0"
-                          />
-                        </label>
-                      </div>
-                    )}
-
-                    {/* Custom Uploaded SVG Vector Color Swatches (Editable <= 5 colors; Locked >= 6 colors) */}
-                    {selectedElement.role === 'custom-svg' &&
-                      selectedElement.content.customSvgVector &&
-                      (() => {
-                        const svgAsset = selectedElement.content.customSvgVector;
-                        const hasCustomEdits =
-                          svgAsset.colorEditable &&
-                          svgAsset.detectedColors.some(
-                            (orig) =>
-                              (svgAsset.colorMap[orig] || orig).toUpperCase() !== orig.toUpperCase()
-                          );
-                        return (
-                          <div className="flex items-center gap-1.5 pr-1.5 mr-1 border-r border-border">
-                            {svgAsset.colorEditable ? (
-                              <>
-                                <span className="text-[10.5px] font-semibold text-fg-subtle whitespace-nowrap">
-                                  SVG Colors ({svgAsset.totalColorCount})
-                                </span>
-                                <div className="flex items-center gap-1">
-                                  {svgAsset.detectedColors.map((origHex, idx) => {
-                                    const activeHex = svgAsset.colorMap[origHex] || origHex;
-                                    return (
-                                      <label
-                                        key={`${origHex}-${idx}`}
-                                        title={`Color ${idx + 1}: ${activeHex} (original ${origHex})`}
-                                        className="h-6 w-6 rounded-md border border-border bg-subtle flex items-center justify-center cursor-pointer overflow-hidden hover:border-border-strong transition-colors"
-                                      >
-                                        <input
-                                          type="color"
-                                          value={activeHex}
-                                          onChange={(e) =>
-                                            handleUpdateSvgVectorColor(
-                                              selectedElement.id,
-                                              origHex,
-                                              e.target.value
-                                            )
-                                          }
-                                          className="w-5 h-5 border-0 bg-transparent cursor-pointer p-0"
-                                        />
-                                      </label>
-                                    );
-                                  })}
-                                </div>
-                                {hasCustomEdits && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleResetSvgVectorColors(selectedElement.id)}
-                                    title="Restore original SVG colors"
-                                    className="h-7 px-1.5 rounded bg-subtle text-fg-muted hover:text-fg text-[10.5px] flex items-center gap-1"
-                                  >
-                                    <RotateCcw className="w-3 h-3" />
-                                    <span>Reset</span>
-                                  </button>
-                                )}
-                              </>
-                            ) : (
-                              <span
-                                title={`This SVG contains ${svgAsset.totalColorCount} unique colors. Only SVG vectors with up to ${MAX_EDITABLE_SVG_COLORS} colors can be recolored.`}
-                                className="h-7 px-2 rounded bg-subtle border border-border text-[10.5px] font-medium text-fg-subtle flex items-center gap-1 whitespace-nowrap"
-                              >
-                                <Lock className="w-3 h-3 shrink-0" />
-                                <span>
-                                  {svgAsset.totalColorCount} colors · Locked (max {MAX_EDITABLE_SVG_COLORS})
-                                </span>
-                              </span>
-                            )}
-                            <label
-                              title="Replace with another SVG file"
-                              className="h-7 px-2 rounded bg-subtle border border-border text-[11px] font-medium text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
-                            >
-                              <FileCode2 className="w-3 h-3" />
-                              <span>Replace SVG</span>
-                              <input
-                                type="file"
-                                accept=".svg,image/svg+xml"
-                                className="hidden"
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  if (!file) return;
-                                  handleUploadSvgFile(file, selectedElement.id);
-                                  e.target.value = '';
-                                }}
-                              />
-                            </label>
-                          </div>
-                        );
-                      })()}
-
-                    {/* Universal Asset Crop & Auto-Trim Controls (Double-click shortcut also opens Crop Mode) */}
-                    {isCroppableElement(selectedElement) && (() => {
-                      const isCroppingThis = croppingElementId === selectedElement.id;
-                      const canAutoTrim =
-                        (selectedElement.role === 'custom-svg' &&
-                          Boolean(selectedElement.content.customSvgVector)) ||
-                        Boolean(selectedElement.content.customImageDataUrl);
-                      const hasCropOrTrim =
-                        hasActiveCrop(selectedElement.crop) ||
-                        Boolean(selectedElement.content.customSvgVector?.originalViewBox);
-                      return (
-                        <div className="flex items-center gap-1 pr-1.5 mr-1 border-r border-border">
                           <button
                             type="button"
                             onClick={() =>
-                              setCroppingElementId(isCroppingThis ? null : selectedElement.id)
+                              handlePatchElement(selectedElement.id, {
+                                boxMode: 'photo-frame',
+                                photoFit: selectedElement.photoFit || 'cover',
+                              })
                             }
-                            title="Crop asset (Shortcut: double-click asset on canvas)"
-                            className={`h-7 px-2 rounded text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
-                              isCroppingThis
-                                ? 'bg-select text-white shadow-xs'
-                                : hasActiveCrop(selectedElement.crop)
-                                ? 'bg-select-soft text-select-text border border-select/30'
-                                : 'bg-subtle border border-border text-fg-muted hover:text-fg hover:bg-muted'
+                            title="Photo Frame — drag & drop any image inside"
+                            className={`h-6 px-2 rounded flex items-center gap-1 text-[11px] font-medium transition-colors ${
+                              selectedElement.boxMode === 'photo-frame'
+                                ? 'bg-inverse text-inverse-fg shadow-xs'
+                                : 'text-fg-muted hover:text-fg'
                             }`}
                           >
-                            <Crop className="w-3 h-3" />
-                            <span>{isCroppingThis ? 'Done Crop' : 'Crop'}</span>
+                            <ImageIcon className="w-3 h-3" />
+                            <span>Photo</span>
                           </button>
-                          {canAutoTrim && (
-                            <button
-                              type="button"
-                              disabled={isTrimmingAsset}
-                              onClick={() => handleAutoTrimElement(selectedElement.id)}
-                              title="Automatically trim empty frame/margin around SVG or PNG"
-                              className="h-7 px-2 rounded bg-subtle border border-border text-[11px] font-medium text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 transition-colors whitespace-nowrap disabled:opacity-50"
-                            >
-                              <Scissors className="w-3 h-3" />
-                              <span>{isTrimmingAsset ? 'Trimming…' : 'Trim Margin'}</span>
-                            </button>
-                          )}
-                          {hasCropOrTrim && (
-                            <button
-                              type="button"
-                              onClick={() => handleResetElementCrop(selectedElement.id)}
-                              title="Reset crop and restored un-trimmed asset"
-                              className="h-7 px-1.5 rounded bg-subtle text-fg-muted hover:text-fg text-[10.5px]"
-                            >
-                              Reset
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (selectedElement.boxMode === 'color-palette') return;
+                              handleConvertBoxToPalette(selectedElement.id);
+                            }}
+                            title="Make shape a Color Palette — subdivides area into free Swatch shapes with auto HEX/RGB/CMYK"
+                            className={`h-6 px-2 rounded flex items-center gap-1 text-[11px] font-medium transition-colors ${
+                              selectedElement.boxMode === 'color-palette'
+                                ? 'bg-inverse text-inverse-fg shadow-xs'
+                                : 'text-fg-muted hover:text-fg'
+                            }`}
+                          >
+                            <Palette className="w-3 h-3" />
+                            <span>Palette</span>
+                          </button>
                         </div>
-                      );
-                    })()}
-
-                    {selectedElement.role === 'chart-bars' &&
-                      selectedElement.boxMode !== 'photo-frame' && (
-                        <button
-                          type="button"
-                          onClick={() => setActiveRailTab('charts')}
-                          className="h-7 px-2 rounded bg-select-soft text-select-text text-[11px] font-semibold flex items-center gap-1 mr-1"
-                        >
-                          <BarChart3 className="w-3 h-3" />
-                          <span>Chart Data</span>
-                        </button>
                       )}
 
-                    {/* Palette Fill Presets */}
-                    {(
-                      [
-                        { value: 'surface', label: 'Surface' },
-                        { value: 'surfaceAlt', label: 'Alt' },
-                        { value: 'accent', label: 'Accent' },
-                        { value: 'accentSoft', label: 'Tint' },
-                        { value: 'none', label: 'None' },
-                      ] as { value: ElementFillType; label: string }[]
-                    ).map((opt) => (
+                    {isCroppableElement(selectedElement) && (
                       <button
-                        key={opt.value}
                         type="button"
-                        onClick={() => handleUpdateElementFill(selectedElement.id, opt.value)}
-                        className={`h-7 px-2 text-[11px] font-medium rounded transition-colors ${
-                          !selectedElement.customBgHex && selectedElement.fillType === opt.value
-                            ? 'bg-inverse text-inverse-fg'
-                            : 'bg-subtle text-fg-muted hover:bg-muted hover:text-fg'
+                        onClick={() =>
+                          setCroppingElementId(
+                            croppingElementId === selectedElement.id ? null : selectedElement.id
+                          )
+                        }
+                        title="Crop asset (or double-click object on canvas)"
+                        className={`h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 transition-colors shrink-0 ${
+                          croppingElementId === selectedElement.id
+                            ? 'bg-inverse text-inverse-fg border-inverse'
+                            : hasActiveCrop(selectedElement.crop)
+                            ? 'bg-select-soft border-select text-select-text'
+                            : 'bg-subtle border-border text-fg-muted hover:text-fg'
                         }`}
                       >
-                        {opt.label}
-                      </button>
-                    ))}
-
-                    {/* Custom Box Color Picker (Auto-syncs #HEX inside box!) */}
-                    {(() => {
-                      const activeBoxHex =
-                        selectedElement.customBgHex ||
-                        resolveElementSurfaceHex(
-                          selectedElement.fillType,
-                          activeSlide.dna.palette
-                        ).hex;
-                      return (
-                        <div className="flex items-center gap-1 ml-0.5">
-                          <label
-                            title="Custom Box Color (auto-updates #HEX code inside box)"
-                            className={`h-7 px-1.5 rounded border flex items-center gap-1 cursor-pointer transition-colors ${
-                              selectedElement.customBgHex
-                                ? 'bg-select-soft border-select text-select-text'
-                                : 'bg-subtle border-border text-fg-muted hover:text-fg'
-                            }`}
-                          >
-                            <input
-                              type="color"
-                              value={/^#[0-9A-Fa-f]{6}$/.test(activeBoxHex) ? activeBoxHex : '#F3F0F0'}
-                              onFocus={() => pushHistory()}
-                              onChange={(e) =>
-                                handleUpdateElementCustomColor(selectedElement.id, e.target.value)
-                              }
-                              className="w-4 h-4 rounded-sm border-0 bg-transparent cursor-pointer p-0"
-                            />
-                            <span className="font-studio-mono text-[10.5px] hidden xl:inline">
-                              {activeBoxHex.toUpperCase()}
-                            </span>
-                          </label>
-                          {selectedElement.customBgHex && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handlePatchElement(selectedElement.id, { customBgHex: undefined })
-                              }
-                              title="Reset custom box color to palette"
-                              className="h-7 px-1.5 rounded bg-subtle text-[10.5px] text-fg-muted hover:text-fg"
-                            >
-                              Reset
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })()}
-
-                    {/* GRADIENT FILL CUSTOMIZER (Linear · Radial · Mesh) */}
-                    {selectedElement.role !== 'custom-svg' &&
-                      selectedElement.role !== 'free-icon' &&
-                      selectedElement.boxMode !== 'color-palette' &&
-                      (() => {
-                        const grad = selectedElement.gradient;
-                        return (
-                          <div className="flex items-center gap-1 pl-1 ml-0.5 border-l border-border">
-                            <select
-                              value={grad ? grad.kind : 'solid'}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                if (val === 'solid') {
-                                  handlePatchElement(selectedElement.id, { gradient: undefined });
-                                  return;
-                                }
-                                const kind = val as GradientKind;
-                                const base =
-                                  grad || createDefaultGradient(activeSlide.dna.palette.accent);
-                                const nextStops =
-                                  kind === 'mesh' && base.stops.length < 4
-                                    ? [
-                                        base.stops[0] || { color: activeSlide.dna.palette.accent, pos: 0 },
-                                        base.stops[1] || { color: '#6366F1', pos: 33 },
-                                        { color: '#EC4899', pos: 66 },
-                                        { color: '#F59E0B', pos: 100 },
-                                      ]
-                                    : base.stops;
-                                handlePatchElement(selectedElement.id, {
-                                  fillType:
-                                    selectedElement.fillType === 'none'
-                                      ? 'surface'
-                                      : selectedElement.fillType,
-                                  gradient: { ...base, kind, stops: nextStops },
-                                });
-                              }}
-                              title="Fill Type: Solid, Linear, Radial, or Mesh Gradient"
-                              className={`h-7 px-1.5 rounded border text-[11px] outline-none ${
-                                grad
-                                  ? 'bg-select-soft border-select text-select-text font-medium'
-                                  : 'bg-subtle border-border text-fg'
-                              }`}
-                            >
-                              <option value="solid">Solid</option>
-                              <option value="linear">Linear</option>
-                              <option value="radial">Radial</option>
-                              <option value="mesh">Mesh</option>
-                            </select>
-
-                            {grad && (
-                              <>
-                                {grad.stops.map((st, stIdx) => (
-                                  <label
-                                    key={stIdx}
-                                    title={`Gradient Stop ${stIdx + 1}: ${st.color}`}
-                                    className="h-6 w-6 rounded border border-border bg-subtle flex items-center justify-center cursor-pointer overflow-hidden"
-                                  >
-                                    <input
-                                      type="color"
-                                      value={/^#[0-9A-Fa-f]{6}$/.test(st.color) ? st.color : '#2563EB'}
-                                      onChange={(e) => {
-                                        const nextStops = grad.stops.map((s, i) =>
-                                          i === stIdx
-                                            ? { ...s, color: e.target.value.toUpperCase() }
-                                            : s
-                                        );
-                                        handlePatchElement(selectedElement.id, {
-                                          gradient: { ...grad, stops: nextStops },
-                                        });
-                                      }}
-                                      className="w-5 h-5 border-0 bg-transparent cursor-pointer p-0"
-                                    />
-                                  </label>
-                                ))}
-
-                                {grad.kind === 'linear' && (
-                                  <label
-                                    title="Linear Gradient Angle (deg)"
-                                    className="flex items-center gap-0.5 px-1 h-7 rounded bg-subtle border border-border font-studio-mono text-[10.5px]"
-                                  >
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      max={360}
-                                      step={15}
-                                      value={grad.angle}
-                                      onChange={(e) =>
-                                        handlePatchElement(selectedElement.id, {
-                                          gradient: {
-                                            ...grad,
-                                            angle: ((Number(e.target.value) || 0) + 360) % 360,
-                                          },
-                                        })
-                                      }
-                                      className="w-8 bg-transparent text-fg outline-none tabular-nums"
-                                    />
-                                    <span className="text-fg-subtle">°</span>
-                                  </label>
-                                )}
-
-                                <select
-                                  value=""
-                                  onChange={(e) => {
-                                    const preset = GRADIENT_PRESETS.find(
-                                      (p) => p.id === e.target.value
-                                    );
-                                    if (preset) {
-                                      handlePatchElement(selectedElement.id, {
-                                        gradient: structuredClone(preset.config) as GradientFillConfig,
-                                      });
-                                    }
-                                  }}
-                                  title="Quick Gradient Presets"
-                                  className="h-7 px-1 rounded bg-subtle border border-border text-[10.5px] text-fg outline-none"
-                                >
-                                  <option value="">★</option>
-                                  {GRADIENT_PRESETS.map((gp) => (
-                                    <option key={gp.id} value={gp.id}>
-                                      {gp.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              </>
-                            )}
-                          </div>
-                        );
-                      })()}
-
-                    {/* Show / Hide #HEX Badge Toggle */}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handlePatchElement(selectedElement.id, {
-                          hideHexBadge: !selectedElement.hideHexBadge,
-                        })
-                      }
-                      title={
-                        selectedElement.hideHexBadge
-                          ? 'Show #HEX code in this box'
-                          : 'Hide / Remove #HEX code from this box'
-                      }
-                      className={`h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 transition-colors ${
-                        selectedElement.hideHexBadge
-                          ? 'bg-subtle border-border text-fg-subtle line-through'
-                          : 'bg-subtle border-border text-fg hover:bg-muted'
-                      }`}
-                    >
-                      <Hash className="w-3 h-3" />
-                      <span>HEX</span>
-                    </button>
-
-                    <div className="h-4 w-px bg-border mx-0.5" />
-
-                    {/* Split / Cut Selected Box ONLY (without affecting neighbors!) */}
-                    <button
-                      type="button"
-                      onClick={() => handleSplitElement(selectedElement.id, 'horizontal')}
-                      title="Split Box Top / Bottom (other boxes stay untouched)"
-                      className="h-7 px-1.5 rounded bg-subtle border border-border text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 text-[11px]"
-                    >
-                      <Rows2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSplitElement(selectedElement.id, 'vertical')}
-                      title="Split Box Left / Right (other boxes stay untouched)"
-                      className="h-7 px-1.5 rounded bg-subtle border border-border text-fg-muted hover:text-fg hover:bg-muted flex items-center gap-1 text-[11px]"
-                    >
-                      <Columns2 className="w-3.5 h-3.5" />
-                    </button>
-
-                    {/* Full Arrange: Front · Fwd · Bwd · Back */}
-                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleArrangeElements('front', [selectedElement.id])}
-                        title="Bring to Front"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <ArrowUpToLine className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleArrangeElements('forward', [selectedElement.id])}
-                        title="Bring Forward"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleArrangeElements('backward', [selectedElement.id])}
-                        title="Send Backward"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleArrangeElements('back', [selectedElement.id])}
-                        title="Send to Back"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <ArrowDownToLine className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    {/* Quick Align to Canvas Center H / Center V */}
-                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleAlignElements('center-h', [selectedElement.id])}
-                        title="Center Horizontally on Canvas"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <AlignCenterVertical className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAlignElements('center-v', [selectedElement.id])}
-                        title="Center Vertically on Canvas"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-surface"
-                      >
-                        <AlignCenterHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    {selectedElement.groupId && (
-                      <button
-                        type="button"
-                        onClick={handleUngroupSelected}
-                        title="Ungroup"
-                        className="h-7 px-1.5 rounded bg-subtle border border-border text-fg-muted hover:text-fg text-[10.5px] flex items-center gap-1"
-                      >
-                        <Ungroup className="w-3 h-3" />
+                        <Crop className="w-3 h-3" />
+                        <span>{croppingElementId === selectedElement.id ? 'Done Crop' : 'Crop'}</span>
                       </button>
                     )}
+                  </div>
 
-                    <div className="h-4 w-px bg-border mx-0.5" />
-
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => handleDuplicateElement(selectedElement.id)}
-                      title="Duplicate Element (Cmd/Ctrl+D)"
+                      title="Duplicate Element"
                       className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-fg hover:bg-muted"
                     >
                       <CopyPlus className="w-3.5 h-3.5" />
@@ -4626,8 +3425,21 @@ export default function App() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setShowInspector((prev) => !prev)}
+                      title={showInspector ? 'Hide Properties Inspector' : 'Show Properties Inspector'}
+                      className={`h-7 px-2 rounded border text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors ${
+                        showInspector
+                          ? 'bg-inverse text-inverse-fg border-inverse'
+                          : 'bg-subtle border-border text-fg-muted hover:text-fg'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      <span>Inspect</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setSelectedElementId(null)}
-                      title="Done editing element"
+                      title="Deselect element"
                       className="h-7 w-7 flex items-center justify-center rounded text-fg-subtle hover:text-fg hover:bg-subtle"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -4939,6 +3751,50 @@ export default function App() {
               onMoveSlide={handleMoveSlide}
             />
           </main>
+
+          {/* FIGMA-STYLE RIGHT PROPERTIES INSPECTOR PANEL */}
+          {viewMode === 'canvas' && showInspector && selectedElementIds.length > 0 && (
+            <PropertyInspector
+              slide={activeSlide}
+              selectedElements={activeSlide.elements.filter((item) =>
+                selectedElementIds.includes(item.id)
+              )}
+              elementFontChoices={elementFontChoices}
+              croppingElementId={croppingElementId}
+              isRemovingBg={isRemovingBg}
+              isTrimmingAsset={isTrimmingAsset}
+              onClose={() => setShowInspector(false)}
+              onClearSelection={() => setSelectedElementIds([])}
+              onNumericGeometryChange={handleNumericGeometryChange}
+              onPatchElement={handlePatchElement}
+              onPatchMultipleElements={handlePatchMultipleElements}
+              onUpdateElementContent={handleUpdateElementContent}
+              onUpdateElementFill={handleUpdateElementFill}
+              onUpdateElementCustomColor={handleUpdateElementCustomColor}
+              onConvertBoxToPalette={handleConvertBoxToPalette}
+              onReflowSelectedSwatches={handleReflowSelectedSwatches}
+              onDetachElementText={handleDetachElementText}
+              onSplitElement={handleSplitElement}
+              onArrangeElements={handleArrangeElements}
+              onAlignElements={handleAlignElements}
+              onGroupSelected={handleGroupSelected}
+              onUngroupSelected={handleUngroupSelected}
+              onDuplicateSelected={handleDuplicateSelected}
+              onDeleteSelected={handleDeleteSelected}
+              onRunRemoveBg={handleRunRemoveBg}
+              onRestoreBg={handleRestoreBg}
+              onUpdateTableStructure={handleUpdateTableStructure}
+              onUpdateSvgVectorColor={handleUpdateSvgVectorColor}
+              onResetSvgVectorColors={handleResetSvgVectorColors}
+              onUploadSvgFile={handleUploadSvgFile}
+              onSetCroppingElementId={setCroppingElementId}
+              onAutoTrimElement={handleAutoTrimElement}
+              onResetElementCrop={handleResetElementCrop}
+              onOpenChartsPanel={() => setActiveRailTab('charts')}
+              onPushHistory={pushHistory}
+              onShowToast={showToast}
+            />
+          )}
         </div>
       )}
 
@@ -5109,12 +3965,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      handlePatchElement(selectedElement.id, {
-                        boxMode: 'color-palette',
-                        paletteBox:
-                          selectedElement.paletteBox ||
-                          createDefaultPaletteBoxConfig(activeSlide.dna.palette),
-                      });
+                      handleConvertBoxToPalette(selectedElement.id);
                       setContextMenu(null);
                     }}
                     className="w-full px-3 py-1.5 text-left hover:bg-subtle flex items-center gap-2"

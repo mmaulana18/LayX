@@ -1,4 +1,11 @@
-import { ColorPaletteConfig, PaletteTokens } from '../types/layout';
+import {
+  ColorPaletteConfig,
+  ColorPaletteLayoutStyle,
+  ElementTier,
+  LayoutElement,
+  PaletteTokens,
+  SwatchLabelPosition,
+} from '../types/layout';
 import { getContrastColorsForHex } from './colorSpecimenEngine';
 
 export interface PaletteSwatchMeta {
@@ -121,11 +128,227 @@ export function createDefaultPaletteBoxConfig(palette: PaletteTokens): ColorPale
 
 export const CURATED_PALETTE_BOX_PRESETS: { name: string; colors: string[] }[] = [
   { name: 'Ocean Breeze', colors: ['#042E7B', '#004EE0', '#1883FF', '#99CAFF', '#E3F2FF'] },
+  { name: 'Solar Shock', colors: ['#FF6624', '#FF9829', '#F2E7E1', '#355CF5', '#2329A8'] },
+  { name: 'Stacko Bold', colors: ['#0504AA', '#4F6BFF', '#F59E0B', '#FF4800', '#D7F2FA'] },
   { name: 'Editorial Ink', colors: ['#111315', '#334155', '#64748B', '#CBD5E1', '#F8FAFC'] },
   { name: 'Terracotta Clay', colors: ['#5C1D12', '#9E2A2B', '#E07A5F', '#F2CC8F', '#FBF5EE'] },
   { name: 'Botanical Sage', colors: ['#143628', '#225740', '#4A8B6F', '#A7D0BC', '#EBF5F0'] },
   { name: 'Electric Violet', colors: ['#240046', '#5A189A', '#7B2CBF', '#C77DFF', '#F3E8FF'] },
 ];
+
+export function createSingleSwatchConfig(
+  hex: string,
+  overrides?: Partial<ColorPaletteConfig>
+): ColorPaletteConfig {
+  return {
+    colors: [normalizeHex6(hex)],
+    layout: 'columns',
+    showHex: true,
+    showRgb: true,
+    showCmyk: true,
+    showNames: false,
+    swatchName: '',
+    labelPosition: 'bottom-center',
+    swatchGap: 0,
+    swatchRadius: 0,
+    ...overrides,
+  };
+}
+
+export interface SubdivideAreaOptions {
+  layout: ColorPaletteLayoutStyle;
+  gap: number;
+  radius: number;
+  showHex: boolean;
+  showRgb: boolean;
+  showCmyk: boolean;
+  showNames?: boolean;
+  labelPosition?: SwatchLabelPosition;
+  baseZIndex?: number;
+  tier?: ElementTier;
+}
+
+/**
+ * Takes any selected box area (x, y, w, h) and divides it cleanly into N independent,
+ * fully customizable Color Swatch shapes — removing the rigid parent box completely.
+ * Users can then move, resize, round corners, change colors, or restyle each swatch freely.
+ */
+export function subdivideBoxIntoSwatchElements(
+  area: { x: number; y: number; w: number; h: number },
+  rawColors: string[],
+  options: SubdivideAreaOptions
+): LayoutElement[] {
+  const colors = (rawColors.length > 0 ? rawColors : ['#042E7B', '#004EE0', '#1883FF', '#99CAFF', '#E3F2FF']).map(
+    normalizeHex6
+  );
+  const n = colors.length;
+  const gap = Math.max(0, Math.round(options.gap));
+  const baseZ = options.baseZIndex ?? 9;
+  const tier = options.tier ?? 'secondary';
+  const ts = Date.now();
+
+  const makeEl = (
+    idx: number,
+    hex: string,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radiusOverride: number,
+    defaultLabelPos: SwatchLabelPosition
+  ): LayoutElement => ({
+    id: `swatch-${ts}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+    role: 'text-card',
+    boxMode: 'color-palette',
+    freeform: true,
+    zIndex: baseZ + idx,
+    tier,
+    hierarchyTag: `Swatch · ${hex}`,
+    weightScore: 1.2,
+    x: Math.round(x),
+    y: Math.round(y),
+    w: Math.max(48, Math.round(w)),
+    h: Math.max(48, Math.round(h)),
+    fillType: 'none',
+    customBgHex: hex,
+    cornerRadiusOverride: radiusOverride,
+    hideHexBadge: true,
+    paletteBox: createSingleSwatchConfig(hex, {
+      layout: options.layout,
+      showHex: options.showHex,
+      showRgb: options.showRgb,
+      showCmyk: options.showCmyk,
+      showNames: options.showNames,
+      labelPosition: options.labelPosition || defaultLabelPos,
+      swatchGap: gap,
+      swatchRadius: radiusOverride,
+    }),
+    content: {
+      title: hex,
+    },
+  });
+
+  if (n === 1) {
+    return [
+      makeEl(
+        0,
+        colors[0],
+        area.x,
+        area.y,
+        area.w,
+        area.h,
+        options.radius,
+        options.layout === 'rows' ? 'split-bar' : 'bottom-left'
+      ),
+    ];
+  }
+
+  if (options.layout === 'rows') {
+    const sh = Math.max(44, (area.h - gap * (n - 1)) / n);
+    return colors.map((hex, i) =>
+      makeEl(0 + i, hex, area.x, area.y + i * (sh + gap), area.w, sh, options.radius, 'split-bar')
+    );
+  }
+
+  if (options.layout === 'grid') {
+    const cols = n <= 2 ? n : n <= 4 ? 2 : 3;
+    const rows = Math.ceil(n / cols);
+    const effGap = Math.max(8, gap);
+    const cw = (area.w - effGap * (cols - 1)) / cols;
+    const ch = (area.h - effGap * (rows - 1)) / rows;
+    return colors.map((hex, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      return makeEl(
+        i,
+        hex,
+        area.x + col * (cw + effGap),
+        area.y + row * (ch + effGap),
+        cw,
+        ch,
+        Math.max(12, options.radius),
+        'bottom-left'
+      );
+    });
+  }
+
+  if (options.layout === 'circles') {
+    const effGap = Math.max(10, gap);
+    const sw = (area.w - effGap * (n - 1)) / n;
+    return colors.map((hex, i) =>
+      makeEl(
+        i,
+        hex,
+        area.x + i * (sw + effGap),
+        area.y,
+        sw,
+        area.h,
+        999,
+        'below'
+      )
+    );
+  }
+
+  if (options.layout === 'pills') {
+    const effGap = Math.max(10, gap);
+    const sw = (area.w - effGap * (n - 1)) / n;
+    return colors.map((hex, i) =>
+      makeEl(
+        i,
+        hex,
+        area.x + i * (sw + effGap),
+        area.y,
+        sw,
+        area.h,
+        999,
+        'bottom-center'
+      )
+    );
+  }
+
+  if (options.layout === 'hero-accent' && n > 1) {
+    const effGap = Math.max(8, gap);
+    const heroW = Math.max(72, (area.w - effGap) * 0.52);
+    const sideX = area.x + heroW + effGap;
+    const sideW = Math.max(72, area.w - heroW - effGap);
+    const restCount = n - 1;
+    const sideH = (area.h - effGap * (restCount - 1)) / restCount;
+    return colors.map((hex, i) => {
+      if (i === 0) {
+        return makeEl(
+          i,
+          hex,
+          area.x,
+          area.y,
+          heroW,
+          area.h,
+          options.radius,
+          'bottom-left'
+        );
+      }
+      return makeEl(
+        i,
+        hex,
+        sideX,
+        area.y + (i - 1) * (sideH + effGap),
+        sideW,
+        sideH,
+        options.radius,
+        'split-bar'
+      );
+    });
+  }
+
+  // Default: 'columns' — exact area subdivision with zero overflow or clipping
+  const sw = (area.w - gap * (n - 1)) / n;
+  return colors.map((hex, i) => {
+    const x = area.x + i * (sw + gap);
+    // Snap final swatch width cleanly to right edge so rounding never leaves a gap or clip
+    const isLast = i === n - 1;
+    const exactW = isLast ? Math.max(48, area.x + area.w - x) : sw;
+    return makeEl(i, hex, x, area.y, exactW, area.h, options.radius, 'bottom-center');
+  });
+}
 
 export interface ComputedPaletteSwatchRect {
   x: number;

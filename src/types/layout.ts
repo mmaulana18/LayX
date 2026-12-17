@@ -387,14 +387,26 @@ export type ColorPaletteLayoutStyle =
   | 'pills'
   | 'hero-accent';
 
+export type SwatchLabelPosition =
+  | 'bottom-center'
+  | 'bottom-left'
+  | 'top-left'
+  | 'top-right'
+  | 'split-bar'
+  | 'below';
+
 export interface ColorPaletteConfig {
-  /** 1..8 customizable hex colors */
+  /** 1..8 customizable hex colors (length === 1 means this element IS an independent customizable Color Swatch shape) */
   colors: string[];
   layout: ColorPaletteLayoutStyle;
   showHex: boolean;
   showRgb: boolean;
   showCmyk: boolean;
   showNames?: boolean;
+  /** Optional human color label (e.g. "Royal Blue", "Portland Orange") */
+  swatchName?: string;
+  /** Placement of auto-generated HEX / RGB / CMYK labels on a swatch shape */
+  labelPosition?: SwatchLabelPosition;
   swatchGap: number;
   swatchRadius: number;
 }
