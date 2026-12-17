@@ -33,10 +33,14 @@ import {
   Bold,
   Italic,
   Underline,
+  BarChart3,
+  PanelBottom,
+  X,
 } from 'lucide-react';
 import {
   AestheticStyle,
   BentoHeaderPlacement,
+  CanvasDimensions,
   CanvasMode,
   ContextSpec,
   ElementContent,
@@ -49,6 +53,7 @@ import {
   ProportionSystem,
   SlideArchetype,
   TextCaseMode,
+  TextDirection,
   VisualDNA,
 } from './types/layout';
 import { createDefaultContextSpec } from './engine/contentBank';
@@ -57,10 +62,14 @@ import {
   resolvePalette,
   WORLD_STYLE_PRESETS,
 } from './engine/colorEngine';
+import { CURATED_FONT_PAIRINGS } from './engine/typographyEngine';
+import { GOOGLE_FONTS_CATALOG, loadAnyGoogleFont } from './engine/googleFontsCatalog';
 import {
-  CURATED_FONT_PAIRINGS,
-  loadGoogleFont,
-} from './engine/typographyEngine';
+  formatDimensionsLabel,
+  getSlideDimensions,
+  mirrorElementsHorizontal,
+  rescaleElementsToCanvas,
+} from './engine/canvasMetrics';
 import {
   ARCHETYPE_META,
   ExploreWallCard,
@@ -79,20 +88,21 @@ import {
   exportSlideToFigmaSvg,
   exportSlideToPng,
 } from './engine/webAndFigmaExporter';
-import { CANVAS_H, CANVAS_W, clamp } from './engine/mathUtils';
+import { clamp } from './engine/mathUtils';
 import { solveNumericGeometryEdit } from './engine/autoLayoutSolver';
 import { SlideCanvas } from './components/SlideCanvas';
-import { ControlPanel } from './components/ControlPanel';
-import { DeckFilmstrip } from './components/DeckFilmstrip';
+import { ControlPanel, ControlRailTab } from './components/ControlPanel';
+import { DeckFilmstrip, FilmstripMode } from './components/DeckFilmstrip';
 import { ExploreWall } from './components/ExploreWall';
 import { PatternLibrary } from './components/PatternLibrary';
 import { AiDeckCompiler } from './components/AiDeckCompiler';
 import { LivePresentation } from './components/LivePresentation';
+import { DocsHub } from './components/DocsHub';
 
 const STORAGE_KEY = 'modula_studio_deck_v1';
 const APPEARANCE_KEY = 'modula_ui_appearance_v1';
 
-type WorkspaceTab = 'library' | 'studio' | 'compiler';
+type WorkspaceTab = 'library' | 'studio' | 'compiler' | 'docs';
 type UiThemeMode = 'light' | 'dark';
 type UiLookMode = 'standard' | 'studio';
 type UiAccent = 'blue' | 'graphite' | 'violet' | 'teal' | 'orange';
@@ -237,6 +247,8 @@ export default function App() {
   const [exploreWorldStyles, setExploreWorldStyles] = useState(true);
   const [exploreCards, setExploreCards] = useState<ExploreWallCard[]>([]);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [activeRailTab, setActiveRailTab] = useState<ControlRailTab | null>(null);
+  const [filmstripMode, setFilmstripMode] = useState<FilmstripMode>('compact');
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportState, setExportState] = useState<'idle' | 'exporting' | 'done'>('idle');
   const [exportToast, setExportToast] = useState<string | null>(null);
@@ -244,6 +256,7 @@ export default function App() {
 
   const elementFontChoices = useMemo(() => {
     const names = new Set<string>();
+    GOOGLE_FONTS_CATALOG.forEach((f) => names.add(f.family));
     CURATED_FONT_PAIRINGS.forEach((p) => {
       names.add(p.heading);
       names.add(p.body);
@@ -256,10 +269,20 @@ export default function App() {
     [slides, activeSlideId]
   );
 
+  const activeDims = useMemo(
+    () => getSlideDimensions(activeSlide.dimensions),
+    [activeSlide.dimensions]
+  );
+
   const selectedElement = useMemo(
     () => activeSlide.elements.find((e) => e.id === selectedElementId) || null,
     [activeSlide, selectedElementId]
   );
+
+  const activeChartElement = useMemo(() => {
+    if (selectedElement && selectedElement.role === 'chart-bars') return selectedElement;
+    return activeSlide.elements.find((e) => e.role === 'chart-bars') || null;
+  }, [activeSlide.elements, selectedElement]);
 
   // Sync UI Stacks semantic design tokens to root <html>
   useEffect(() => {
@@ -289,10 +312,10 @@ export default function App() {
     }
   }, [deckDNA, slides, activeSlideId, recentSignatures]);
 
-  // Preload active slide fonts
+  // Preload active slide fonts (supports all 1,700+ Google Fonts)
   useEffect(() => {
-    loadGoogleFont(activeSlide.dna.headingFont);
-    loadGoogleFont(activeSlide.dna.bodyFont);
+    loadAnyGoogleFont(activeSlide.dna.headingFont);
+    loadAnyGoogleFont(activeSlide.dna.bodyFont);
   }, [activeSlide.dna.headingFont, activeSlide.dna.bodyFont]);
 
   const showToast = useCallback((msg: string) => {
@@ -399,8 +422,8 @@ export default function App() {
         if (!locks.fonts) {
           const pairing =
             CURATED_FONT_PAIRINGS[Math.floor(Math.random() * CURATED_FONT_PAIRINGS.length)];
-          loadGoogleFont(pairing.heading);
-          loadGoogleFont(pairing.body);
+          loadAnyGoogleFont(pairing.heading);
+          loadAnyGoogleFont(pairing.body);
           nextDNA = {
             ...nextDNA,
             headingFont: pairing.heading,
@@ -433,9 +456,33 @@ export default function App() {
         preserveTopologySeed ? activeSlide.seed : undefined
       );
 
+      // Preserve current slide's custom dimensions & RTL direction after regeneration
+      const curDims = getSlideDimensions(activeSlide.dimensions);
+      const curDir = activeSlide.direction || 'ltr';
+      let finalElements = regenerated.elements;
+      if (curDims.width !== 1920 || curDims.height !== 1080) {
+        finalElements = rescaleElementsToCanvas(
+          finalElements,
+          1920,
+          1080,
+          curDims.width,
+          curDims.height
+        );
+      }
+      if (curDir === 'rtl') {
+        finalElements = mirrorElementsHorizontal(finalElements, curDims.width, 'rtl');
+      }
+      const finalizedSlide: GeneratedSlide = {
+        ...regenerated,
+        dimensions: curDims,
+        direction: curDir,
+        specimenMode: activeSlide.specimenMode,
+        elements: finalElements,
+      };
+
       setSlides((prev) =>
         prev.map((s) => {
-          if (s.id === activeSlide.id) return regenerated;
+          if (s.id === activeSlide.id) return finalizedSlide;
           if (!activeSlide.overrideDNA && !s.overrideDNA && mutateUnlocked) {
             return { ...s, dna: structuredClone(nextDNA) };
           }
@@ -445,7 +492,7 @@ export default function App() {
       if (!activeSlide.overrideDNA && mutateUnlocked) {
         setDeckDNA(nextDNA);
       }
-      setRecentSignatures((prev) => [...prev.slice(-20), regenerated.signature]);
+      setRecentSignatures((prev) => [...prev.slice(-20), finalizedSlide.signature]);
       setSelectedElementId(null);
     },
     [activeSlide, locks, pushHistory, recentSignatures]
@@ -528,8 +575,8 @@ export default function App() {
     (style: AestheticStyle) => {
       const recipe = WORLD_STYLE_PRESETS.find((w) => w.id === style);
       if (recipe) {
-        loadGoogleFont(recipe.headingFont);
-        loadGoogleFont(recipe.bodyFont);
+        loadAnyGoogleFont(recipe.headingFont);
+        loadAnyGoogleFont(recipe.bodyFont);
         handleChangeDNA({
           aesthetic: recipe.id,
           surfaceStyle: recipe.surfaceStyle,
@@ -733,8 +780,8 @@ export default function App() {
   const handlePatchElement = useCallback(
     (elementId: string, patch: Partial<LayoutElement>) => {
       pushHistory();
-      if (patch.headingFontOverride) loadGoogleFont(patch.headingFontOverride);
-      if (patch.bodyFontOverride) loadGoogleFont(patch.bodyFontOverride);
+      if (patch.headingFontOverride) loadAnyGoogleFont(patch.headingFontOverride);
+      if (patch.bodyFontOverride) loadAnyGoogleFont(patch.bodyFontOverride);
       setSlides((prev) =>
         prev.map((s) => {
           if (s.id !== activeSlide.id) return s;
@@ -757,11 +804,14 @@ export default function App() {
       setSlides((prev) =>
         prev.map((s) => {
           if (s.id !== activeSlide.id) return s;
+          const dims = getSlideDimensions(s.dimensions);
           const solved = solveNumericGeometryEdit(s.elements, elementId, field, nextValue, {
             fixAutoLayout,
             gutter: s.dna.gutter,
             margin: s.dna.margin,
             snap: 1,
+            canvasW: dims.width,
+            canvasH: dims.height,
           });
           return { ...s, elements: solved };
         })
@@ -775,11 +825,12 @@ export default function App() {
       const target = activeSlide.elements.find((e) => e.id === elementId);
       if (!target) return;
       pushHistory();
+      const dims = getSlideDimensions(activeSlide.dimensions);
       const copy: LayoutElement = {
         ...structuredClone(target),
         id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        x: Math.round(clamp(target.x + 32, 0, CANVAS_W - target.w)),
-        y: Math.round(clamp(target.y + 32, 0, CANVAS_H - target.h)),
+        x: Math.round(clamp(target.x + 32, 0, Math.max(0, dims.width - target.w))),
+        y: Math.round(clamp(target.y + 32, 0, Math.max(0, dims.height - target.h))),
       };
       setSlides((prev) =>
         prev.map((s) =>
@@ -788,7 +839,7 @@ export default function App() {
       );
       setSelectedElementId(copy.id);
     },
-    [activeSlide.elements, activeSlide.id, pushHistory]
+    [activeSlide.dimensions, activeSlide.elements, activeSlide.id, pushHistory]
   );
 
   const handleDeleteElement = useCallback(
@@ -807,6 +858,125 @@ export default function App() {
     [activeSlide.elements.length, activeSlide.id, pushHistory]
   );
 
+  const handleChangeDimensions = useCallback(
+    (nextDims: CanvasDimensions) => {
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) => {
+          const prevDims = getSlideDimensions(s.dimensions);
+          const rescaled = rescaleElementsToCanvas(
+            s.elements,
+            prevDims.width,
+            prevDims.height,
+            nextDims.width,
+            nextDims.height
+          );
+          return {
+            ...s,
+            dimensions: nextDims,
+            elements: rescaled,
+          };
+        })
+      );
+      showToast(`Canvas resized to ${formatDimensionsLabel(nextDims)}`);
+    },
+    [pushHistory, showToast]
+  );
+
+  const handleChangeDirection = useCallback(
+    (nextDir: TextDirection) => {
+      const currentDir = activeSlide.direction || 'ltr';
+      if (currentDir === nextDir) return;
+      pushHistory();
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSlide.id) return s;
+          const dims = getSlideDimensions(s.dimensions);
+          return {
+            ...s,
+            direction: nextDir,
+            elements: mirrorElementsHorizontal(s.elements, dims.width, nextDir),
+          };
+        })
+      );
+      showToast(`Switched slide to ${nextDir.toUpperCase()} layout`);
+    },
+    [activeSlide.direction, activeSlide.id, pushHistory, showToast]
+  );
+
+  const handleAddChartElement = useCallback(() => {
+    pushHistory();
+    const dims = getSlideDimensions(activeSlide.dimensions);
+    const w = Math.round(dims.width * 0.44);
+    const h = Math.round(dims.height * 0.52);
+    const chartEl: LayoutElement = {
+      id: `chart-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      role: 'chart-bars',
+      tier: 'secondary',
+      hierarchyTag: 'Data Viz · Chart',
+      weightScore: 30,
+      x: Math.round((dims.width - w) / 2),
+      y: Math.round((dims.height - h) / 2),
+      w,
+      h,
+      fillType: 'surface',
+      editedFields: ['title', 'eyebrow', 'bars'],
+      content: {
+        eyebrow: 'DATA VISUALIZATION',
+        title: 'Quarterly Growth Performance',
+        chartKind: 'bar',
+        bars: [
+          { label: 'Q1 Launch', value: 42, displayValue: '42%' },
+          { label: 'Q2 Adoption', value: 64, displayValue: '64%' },
+          { label: 'Q3 Retention', value: 78, displayValue: '78%' },
+          { label: 'Q4 Expansion', value: 94, displayValue: '94%' },
+        ],
+      },
+    };
+    setSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id ? { ...s, elements: [...s.elements, chartEl] } : s
+      )
+    );
+    setSelectedElementId(chartEl.id);
+    setActiveRailTab('charts');
+    showToast('Inserted Interactive Data Chart');
+  }, [activeSlide.dimensions, activeSlide.id, pushHistory, showToast]);
+
+  const handleExportPatternSpec = useCallback(() => {
+    const slug = activeSlide.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'pattern';
+    const spec = {
+      id: `custom-${slug}-${Date.now().toString(36)}`,
+      title: activeSlide.name,
+      category: activeSlide.canvasMode === 'presentation' ? activeSlide.archetype : activeSlide.canvasMode,
+      canvasMode: activeSlide.canvasMode,
+      archetype: activeSlide.archetype,
+      structure: activeSlide.structure,
+      proportionSystem: activeSlide.proportionSystem,
+      bentoCount: activeSlide.bentoCount,
+      bentoHeader: activeSlide.bentoHeader,
+      dimensions: getSlideDimensions(activeSlide.dimensions),
+      direction: activeSlide.direction || 'ltr',
+      contextPatch: activeSlide.contextSpec,
+      elements: activeSlide.elements.map((el) => ({
+        role: el.role,
+        tier: el.tier,
+        fillType: el.fillType,
+        rect: { x: el.x, y: el.y, w: el.w, h: el.h },
+      })),
+    };
+    const blob = new Blob([JSON.stringify(spec, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug}.pattern.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('Pattern Spec (.pattern.json) Saved');
+  }, [activeSlide, showToast]);
+
   /** Opens a curated pattern from the Pattern Library directly into Studio Canvas */
   const handleUsePatternFromLibrary = useCallback(
     (patternSlide: GeneratedSlide, adoptDNA: boolean) => {
@@ -822,8 +992,8 @@ export default function App() {
         createdAt: Date.now(),
       };
       if (adoptDNA) {
-        loadGoogleFont(targetDNA.headingFont);
-        loadGoogleFont(targetDNA.bodyFont);
+        loadAnyGoogleFont(targetDNA.headingFont);
+        loadAnyGoogleFont(targetDNA.bodyFont);
       }
       setSlides((prev) =>
         prev.map((s) => {
@@ -974,8 +1144,8 @@ export default function App() {
         createdAt: Date.now(),
       };
       if (adoptStyle) {
-        loadGoogleFont(targetDNA.headingFont);
-        loadGoogleFont(targetDNA.bodyFont);
+        loadAnyGoogleFont(targetDNA.headingFont);
+        loadAnyGoogleFont(targetDNA.bodyFont);
       }
       setSlides((prev) =>
         prev.map((s) => {
@@ -1207,13 +1377,14 @@ export default function App() {
           Modula
         </span>
 
-        {/* Zone 2: Clean single-line 3-workspace navigation */}
+        {/* Zone 2: Clean single-line 4-workspace navigation */}
         <nav className="flex items-center gap-7 text-[13.5px] font-medium">
           {(
             [
               { id: 'library', label: 'Pattern Library' },
               { id: 'studio', label: 'Studio Canvas' },
               { id: 'compiler', label: 'AI Compiler' },
+              { id: 'docs', label: 'Docs & MCP' },
             ] as { id: WorkspaceTab; label: string }[]
           ).map((tab) => {
             const active = workspaceTab === tab.id;
@@ -1577,10 +1748,16 @@ export default function App() {
         />
       )}
 
-      {/* WORKSPACE 2: STUDIO CANVAS + EXPLORE WALL + DECK FILMSTRIP */}
+      {/* WORKSPACE 2: FIGMA UI3 CANVAS-FIRST STUDIO + 2-MODE RAIL + TOP EDITOR + FLOATING BAR */}
       {workspaceTab === 'studio' && (
         <div className="flex-1 flex min-h-0 overflow-hidden">
           <ControlPanel
+            activeTab={activeRailTab}
+            onChangeActiveTab={setActiveRailTab}
+            dimensions={activeDims}
+            direction={activeSlide.direction || 'ltr'}
+            onChangeDimensions={handleChangeDimensions}
+            onChangeDirection={handleChangeDirection}
             canvasMode={activeSlide.canvasMode}
             archetype={activeSlide.archetype}
             structure={activeSlide.structure}
@@ -1593,6 +1770,10 @@ export default function App() {
             locks={locks}
             canOverrideDNA={slides.length > 1}
             overrideDNA={activeSlide.overrideDNA}
+            activeChartElement={activeChartElement}
+            onAddChartElement={handleAddChartElement}
+            onUpdateElementContent={handleUpdateElementContent}
+            onSelectElement={setSelectedElementId}
             onChangeCanvasMode={(m) => regenerateActiveSlide({ canvasMode: m })}
             onChangeArchetype={(a) => regenerateActiveSlide({ archetype: a })}
             onChangeStructure={(s) => regenerateActiveSlide({ structure: s })}
@@ -1605,144 +1786,425 @@ export default function App() {
             onShuffleColors={handleShuffleColors}
             onToggleLock={(k) => setLocks((prev) => ({ ...prev, [k]: !prev[k] }))}
             onToggleOverrideDNA={handleToggleOverrideDNA}
+            onOpenExploreWall={() => setViewMode((v) => (v === 'explore' ? 'canvas' : 'explore'))}
+            onSavePatternSpec={handleExportPatternSpec}
+            onOpenDocs={() => setWorkspaceTab('docs')}
           />
 
           <main className="flex-1 flex flex-col min-w-0 min-h-0">
-            {/* STUDIO CANVAS TOOLBAR */}
-            <div className="h-12 shrink-0 bg-bg border-b border-border px-5 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (viewMode === 'explore') {
-                      refreshExploreWall();
-                    } else {
-                      regenerateActiveSlide(undefined, false);
-                    }
-                  }}
-                  className="h-8 px-3.5 bg-select hover:opacity-90 text-white text-[12.5px] font-medium rounded-md flex items-center gap-1.5 transition-opacity whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{viewMode === 'explore' ? 'Generate 9 Layouts' : 'Generate Layout'}</span>
-                </button>
+            {/* CONTEXTUAL TOP BAR ABOVE CANVAS: Element Editor when selected, or quiet 1-line slide info */}
+            <div className="shrink-0 bg-bg border-b border-border px-4 py-1.5 min-h-[44px] flex items-center justify-between gap-3">
+              {viewMode === 'canvas' && selectedElement ? (
+                <div className="w-full flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[12px]">
+                  {/* Left: Element tag + X/Y/W/H */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-fg whitespace-nowrap">
+                      {selectedElement.hierarchyTag}
+                    </span>
 
-                <button
-                  type="button"
-                  onClick={() => regenerateActiveSlide(undefined, true)}
-                  title="Regenerate geometry plus any unlocked attributes (Colors, Fonts, Visual DNA)"
-                  className="h-8 px-3 bg-subtle hover:bg-muted text-fg text-[12.5px] font-medium rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Shuffle className="w-3.5 h-3.5" />
-                  <span>Explore Unlocked</span>
-                </button>
+                    <div className="flex items-center gap-1 font-studio-mono text-[11px]">
+                      {(
+                        [
+                          { key: 'x', label: 'X', val: selectedElement.x },
+                          { key: 'y', label: 'Y', val: selectedElement.y },
+                          { key: 'w', label: 'W', val: selectedElement.w },
+                          { key: 'h', label: 'H', val: selectedElement.h },
+                        ] as { key: 'x' | 'y' | 'w' | 'h'; label: string; val: number }[]
+                      ).map((dim) => (
+                        <label
+                          key={dim.key}
+                          className="flex items-center gap-1 px-1.5 h-7 rounded bg-subtle border border-border"
+                        >
+                          <span className="text-fg-subtle">{dim.label}</span>
+                          <input
+                            type="number"
+                            value={Math.round(dim.val)}
+                            onChange={(e) =>
+                              handleNumericGeometryChange(
+                                selectedElement.id,
+                                dim.key,
+                                Number(e.target.value)
+                              )
+                            }
+                            className="w-10 bg-transparent text-fg outline-none tabular-nums"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
 
-                <div className="h-5 w-px bg-border mx-1" />
+                  {/* Center: Font · Size · Case · Weight · Track · Lead · Align · Radius */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <select
+                      value={selectedElement.headingFontOverride || ''}
+                      onChange={(e) => {
+                        const v = e.target.value || undefined;
+                        handlePatchElement(selectedElement.id, {
+                          headingFontOverride: v,
+                          bodyFontOverride: v,
+                        });
+                      }}
+                      title="Per-Element Google Font"
+                      className="h-7 px-2 rounded bg-subtle border border-border text-[11.5px] text-fg outline-none max-w-[138px]"
+                    >
+                      <option value="">Deck Font</option>
+                      {elementFontChoices.map((font) => (
+                        <option key={font} value={font}>
+                          {font}
+                        </option>
+                      ))}
+                    </select>
 
-                <button
-                  type="button"
-                  onClick={handleUndo}
-                  disabled={past.length === 0}
-                  title="Undo (Ctrl+Z)"
-                  className="h-8 w-8 flex items-center justify-center rounded-md text-fg-muted hover:text-fg hover:bg-subtle disabled:opacity-35 transition-colors"
-                >
-                  <Undo2 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRedo}
-                  disabled={future.length === 0}
-                  title="Redo (Ctrl+Shift+Z)"
-                  className="h-8 w-8 flex items-center justify-center rounded-md text-fg-muted hover:text-fg hover:bg-subtle disabled:opacity-35 transition-colors"
-                >
-                  <Redo2 className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* View Mode Switcher + Quick Locks + Design X-Ray */}
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-0.5 p-0.5 bg-subtle rounded-md border border-border">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('canvas')}
-                    className={`h-7 px-2.5 text-[12px] font-medium rounded flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                      viewMode === 'canvas'
-                        ? 'bg-surface text-fg shadow-xs'
-                        : 'text-fg-muted hover:text-fg'
-                    }`}
-                  >
-                    <Square className="w-3 h-3" />
-                    <span>Canvas</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('explore')}
-                    className={`h-7 px-2.5 text-[12px] font-medium rounded flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                      viewMode === 'explore'
-                        ? 'bg-inverse text-inverse-fg shadow-xs'
-                        : 'text-fg-muted hover:text-fg'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3 h-3" />
-                    <span>Explore Wall</span>
-                  </button>
-                </div>
-
-                <div className="hidden xl:flex items-center gap-0.5 p-0.5 bg-subtle rounded-md border border-border">
-                  {(
-                    [
-                      { key: 'colors', label: 'Colors' },
-                      { key: 'fonts', label: 'Fonts' },
-                      { key: 'dna', label: 'DNA' },
-                    ] as { key: keyof LayoutLocks; label: string }[]
-                  ).map((item) => {
-                    const locked = locks[item.key];
-                    return (
+                    {/* Font Scale Stepper */}
+                    <div className="flex items-center h-7 rounded bg-subtle border border-border px-0.5">
                       <button
-                        key={item.key}
                         type="button"
+                        title="Decrease Font Size"
                         onClick={() =>
-                          setLocks((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                          handlePatchElement(selectedElement.id, {
+                            fontScale: Number(
+                              clamp((selectedElement.fontScale ?? 1) - 0.1, 0.6, 1.8).toFixed(2)
+                            ),
+                          })
                         }
-                        className={`h-7 px-2 text-[11.5px] font-medium rounded flex items-center gap-1 transition-colors whitespace-nowrap ${
-                          locked
+                        className="h-6 px-1.5 text-[11px] font-medium text-fg-muted hover:text-fg rounded"
+                      >
+                        A-
+                      </button>
+                      <button
+                        type="button"
+                        title="Reset Font Scale"
+                        onClick={() => handlePatchElement(selectedElement.id, { fontScale: 1 })}
+                        className="h-6 px-1 font-studio-mono text-[10.5px] tabular-nums text-fg"
+                      >
+                        {Math.round((selectedElement.fontScale ?? 1) * 100)}%
+                      </button>
+                      <button
+                        type="button"
+                        title="Increase Font Size"
+                        onClick={() =>
+                          handlePatchElement(selectedElement.id, {
+                            fontScale: Number(
+                              clamp((selectedElement.fontScale ?? 1) + 0.1, 0.6, 1.8).toFixed(2)
+                            ),
+                          })
+                        }
+                        className="h-6 px-1.5 text-[11px] font-medium text-fg-muted hover:text-fg rounded"
+                      >
+                        A+
+                      </button>
+                    </div>
+
+                    {/* Text Case */}
+                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                      {(
+                        [
+                          { id: 'none', label: 'Aa', title: 'Normal Case' },
+                          { id: 'uppercase', label: 'AA', title: 'UPPERCASE' },
+                          { id: 'capitalize', label: 'Tt', title: 'Title Case' },
+                          { id: 'lowercase', label: 'aa', title: 'lowercase' },
+                        ] as { id: TextCaseMode; label: string; title: string }[]
+                      ).map((opt) => {
+                        const active = (selectedElement.textTransform || 'none') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            title={opt.title}
+                            onClick={() =>
+                              handlePatchElement(selectedElement.id, { textTransform: opt.id })
+                            }
+                            className={`h-6 px-1.5 text-[10.5px] font-semibold rounded transition-colors ${
+                              active
+                                ? 'bg-surface text-fg shadow-xs'
+                                : 'text-fg-muted hover:text-fg'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Bold / Italic / Underline */}
+                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                      <button
+                        type="button"
+                        title="Bold"
+                        onClick={() =>
+                          handlePatchElement(selectedElement.id, {
+                            fontWeightOverride:
+                              selectedElement.fontWeightOverride === 'bold' ? 'normal' : 'bold',
+                          })
+                        }
+                        className={`h-6 w-6 flex items-center justify-center rounded ${
+                          selectedElement.fontWeightOverride === 'bold'
                             ? 'bg-surface text-fg shadow-xs'
-                            : 'text-fg-subtle hover:text-fg'
+                            : 'text-fg-muted hover:text-fg'
                         }`}
                       >
-                        {locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-                        <span>{item.label}</span>
+                        <Bold className="w-3.5 h-3.5" />
                       </button>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        title="Italic"
+                        onClick={() =>
+                          handlePatchElement(selectedElement.id, {
+                            fontStyleOverride:
+                              selectedElement.fontStyleOverride === 'italic' ? 'normal' : 'italic',
+                          })
+                        }
+                        className={`h-6 w-6 flex items-center justify-center rounded ${
+                          selectedElement.fontStyleOverride === 'italic'
+                            ? 'bg-surface text-fg shadow-xs'
+                            : 'text-fg-muted hover:text-fg'
+                        }`}
+                      >
+                        <Italic className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Underline"
+                        onClick={() =>
+                          handlePatchElement(selectedElement.id, {
+                            textDecorationOverride:
+                              selectedElement.textDecorationOverride === 'underline'
+                                ? 'none'
+                                : 'underline',
+                          })
+                        }
+                        className={`h-6 w-6 flex items-center justify-center rounded ${
+                          selectedElement.textDecorationOverride === 'underline'
+                            ? 'bg-surface text-fg shadow-xs'
+                            : 'text-fg-muted hover:text-fg'
+                        }`}
+                      >
+                        <Underline className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {/* Tracking & Leading */}
+                    <select
+                      value={
+                        selectedElement.letterSpacingOverride !== undefined
+                          ? String(selectedElement.letterSpacingOverride)
+                          : ''
+                      }
+                      onChange={(e) =>
+                        handlePatchElement(selectedElement.id, {
+                          letterSpacingOverride:
+                            e.target.value === '' ? undefined : Number(e.target.value),
+                        })
+                      }
+                      title="Letter Spacing"
+                      className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
+                    >
+                      <option value="">Track</option>
+                      <option value="-0.04">Tight</option>
+                      <option value="0">Normal</option>
+                      <option value="0.06">Wide</option>
+                      <option value="0.14">Ultra</option>
+                    </select>
+
+                    <select
+                      value={
+                        selectedElement.lineHeightOverride !== undefined
+                          ? String(selectedElement.lineHeightOverride)
+                          : ''
+                      }
+                      onChange={(e) =>
+                        handlePatchElement(selectedElement.id, {
+                          lineHeightOverride:
+                            e.target.value === '' ? undefined : Number(e.target.value),
+                        })
+                      }
+                      title="Line Height"
+                      className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
+                    >
+                      <option value="">Lead</option>
+                      <option value="1.05">1.05×</option>
+                      <option value="1.25">1.25×</option>
+                      <option value="1.5">1.50×</option>
+                      <option value="1.75">1.75×</option>
+                    </select>
+
+                    {/* Align */}
+                    <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
+                      {(
+                        [
+                          { id: 'left', Icon: AlignLeft },
+                          { id: 'center', Icon: AlignCenter },
+                          { id: 'right', Icon: AlignRight },
+                        ] as const
+                      ).map(({ id, Icon }) => {
+                        const active = (selectedElement.align || 'left') === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            title={`Align ${id}`}
+                            onClick={() => handlePatchElement(selectedElement.id, { align: id })}
+                            className={`h-6 w-6 flex items-center justify-center rounded ${
+                              active ? 'bg-surface text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Radius */}
+                    <label
+                      title="Corner Radius"
+                      className="flex items-center gap-1 px-1.5 h-7 rounded bg-subtle border border-border font-studio-mono text-[11px]"
+                    >
+                      <span className="text-fg-subtle">R</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={48}
+                        value={
+                          selectedElement.cornerRadiusOverride !== undefined
+                            ? selectedElement.cornerRadiusOverride
+                            : activeSlide.dna.cornerRadius
+                        }
+                        onChange={(e) =>
+                          handlePatchElement(selectedElement.id, {
+                            cornerRadiusOverride: clamp(Number(e.target.value) || 0, 0, 48),
+                          })
+                        }
+                        className="w-8 bg-transparent text-fg outline-none tabular-nums"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Right: Fill + Chart Data shortcut + Dup/Delete + Deselect */}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {selectedElement.role === 'chart-bars' && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveRailTab('charts')}
+                        className="h-7 px-2 rounded bg-select-soft text-select-text text-[11px] font-semibold flex items-center gap-1 mr-1"
+                      >
+                        <BarChart3 className="w-3 h-3" />
+                        <span>Chart Data</span>
+                      </button>
+                    )}
+
+                    {(
+                      [
+                        { value: 'surface', label: 'Surface' },
+                        { value: 'surfaceAlt', label: 'Alt' },
+                        { value: 'accent', label: 'Accent' },
+                        { value: 'accentSoft', label: 'Tint' },
+                        { value: 'none', label: 'None' },
+                      ] as { value: ElementFillType; label: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => handleUpdateElementFill(selectedElement.id, opt.value)}
+                        className={`h-7 px-2 text-[11px] font-medium rounded transition-colors ${
+                          selectedElement.fillType === opt.value
+                            ? 'bg-inverse text-inverse-fg'
+                            : 'bg-subtle text-fg-muted hover:bg-muted hover:text-fg'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+
+                    <div className="h-4 w-px bg-border mx-0.5" />
+
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicateElement(selectedElement.id)}
+                      title="Duplicate Element (Cmd/Ctrl+D)"
+                      className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-fg hover:bg-muted"
+                    >
+                      <CopyPlus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeSlide.elements.length <= 1}
+                      onClick={() => handleDeleteElement(selectedElement.id)}
+                      title="Delete Element"
+                      className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-danger hover:bg-muted disabled:opacity-35"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedElementId(null)}
+                      title="Done editing element"
+                      className="h-7 w-7 flex items-center justify-center rounded text-fg-subtle hover:text-fg hover:bg-subtle"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-
-                {viewMode === 'canvas' && (
-                  <>
+              ) : (
+                /* QUIET SINGLE-LINE CANVAS HEADER WHEN NO ELEMENT IS SELECTED */
+                <>
+                  <div className="flex items-center gap-2 text-[12px] text-fg-muted min-w-0 truncate">
+                    <span className="font-studio-mono font-semibold text-fg">
+                      {String(activeSlideIndex + 1).padStart(2, '0')}
+                    </span>
+                    <span className="font-medium text-fg truncate">{activeSlide.name}</span>
+                    <span aria-hidden="true">·</span>
                     <button
                       type="button"
-                      onClick={() => handleExport('copy-svg')}
-                      title="Copy editable 1920×1080 SVG — Cmd/Ctrl+V straight into Figma or Figma Slides"
-                      className="h-8 px-3 text-[12px] font-medium rounded-md flex items-center gap-1.5 border bg-surface border-border text-fg hover:border-fg transition-colors whitespace-nowrap shrink-0"
+                      onClick={() => setActiveRailTab('size')}
+                      className="font-studio-mono text-[11px] hover:text-fg transition-colors whitespace-nowrap"
                     >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy Figma SVG</span>
+                      {formatDimensionsLabel(activeDims)} · {(activeSlide.direction || 'ltr').toUpperCase()}
                     </button>
+                  </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setShowXRay((v) => !v)}
-                      className={`h-8 px-3 text-[12px] font-medium rounded-md flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${
-                        showXRay
-                          ? 'bg-select-soft border-select text-select-text'
-                          : 'bg-surface border-border text-fg-muted hover:border-fg hover:text-fg'
-                      }`}
-                    >
-                      <ScanLine className="w-3.5 h-3.5" />
-                      <span>Design X-Ray</span>
-                    </button>
-                  </>
-                )}
-              </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {/* Canvas / Explore Wall Switcher */}
+                    <div className="flex items-center gap-0.5 p-0.5 bg-subtle rounded-md border border-border">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('canvas')}
+                        className={`h-7 px-2.5 text-[11.5px] font-medium rounded flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                          viewMode === 'canvas'
+                            ? 'bg-surface text-fg shadow-xs'
+                            : 'text-fg-muted hover:text-fg'
+                        }`}
+                      >
+                        <Square className="w-3 h-3" />
+                        <span>Canvas</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('explore')}
+                        className={`h-7 px-2.5 text-[11.5px] font-medium rounded flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                          viewMode === 'explore'
+                            ? 'bg-inverse text-inverse-fg shadow-xs'
+                            : 'text-fg-muted hover:text-fg'
+                        }`}
+                      >
+                        <LayoutGrid className="w-3 h-3" />
+                        <span>Explore</span>
+                      </button>
+                    </div>
+
+                    {viewMode === 'canvas' && (
+                      <button
+                        type="button"
+                        onClick={() => handleExport('copy-svg')}
+                        title="Copy editable SVG — Cmd/Ctrl+V straight into Figma"
+                        className="h-7.5 px-2.5 text-[11.5px] font-medium rounded-md flex items-center gap-1.5 border bg-surface border-border text-fg hover:border-fg transition-colors whitespace-nowrap"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Figma SVG</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
 
             {viewMode === 'explore' ? (
@@ -1764,99 +2226,8 @@ export default function App() {
                 onAddToDeck={handleAddExploreCardToDeck}
               />
             ) : (
-              <div className="flex-1 min-h-0 flex flex-col px-6 py-4 gap-2.5 overflow-hidden">
-                {/* Quiet Canvas Bar: Slide Title · Fix Auto Layout Checkbox · Pro Zoom Controls */}
-                <div className="flex items-center justify-between gap-4 text-[12px] text-fg-muted shrink-0">
-                  <div className="flex items-center gap-2 min-w-0 truncate">
-                    <span className="font-studio-mono font-medium text-fg">
-                      {String(activeSlideIndex + 1).padStart(2, '0')}
-                    </span>
-                    <span className="font-medium text-fg truncate">{activeSlide.name}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate">{activeSlide.variantLabel}</span>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    {/* Color Specimen Dummy Copy Toggle */}
-                    <label
-                      title="Show live #HEX code (phase), Color Name (title), and Color Description (body) automatically on unedited boxes."
-                      className="flex items-center gap-1.5 cursor-pointer select-none px-2 py-1 rounded-md border border-border bg-surface hover:border-border-strong transition-colors"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={activeSlide.specimenMode !== false}
-                        onChange={(e) => handleToggleSpecimenMode(e.target.checked)}
-                        className="w-3.5 h-3.5 accent-select rounded cursor-pointer"
-                      />
-                      <span className="text-[11.5px] font-medium text-fg whitespace-nowrap">
-                        Color Specimen
-                      </span>
-                    </label>
-
-                    {/* Elastic Fix Auto Layout Checkbox */}
-                    <label
-                      title="When checked, resizing any shape automatically adjusts neighboring shapes to preserve exact gutter spacing. Dragging a card swaps slots cleanly."
-                      className="flex items-center gap-1.5 cursor-pointer select-none px-2 py-1 rounded-md border border-border bg-surface hover:border-border-strong transition-colors"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={fixAutoLayout}
-                        onChange={(e) => setFixAutoLayout(e.target.checked)}
-                        className="w-3.5 h-3.5 accent-select rounded cursor-pointer"
-                      />
-                      <span className="text-[11.5px] font-medium text-fg whitespace-nowrap">
-                        Fix Auto Layout
-                      </span>
-                    </label>
-
-                    {/* Pro Zoom Control Cluster */}
-                    <div className="flex items-center gap-0.5 px-1 py-0.5 rounded-md border border-border bg-surface">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setZoom((z) => Number(clamp(z - 0.15, 0.35, 3.0).toFixed(2)))
-                        }
-                        title="Zoom Out (Cmd/Ctrl -)"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-subtle transition-colors"
-                      >
-                        <ZoomOut className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setZoom(1)}
-                        title="Reset to Fit (Cmd/Ctrl 0)"
-                        className="h-6 px-1.5 font-studio-mono text-[11px] font-medium tabular-nums text-fg hover:bg-subtle rounded transition-colors whitespace-nowrap"
-                      >
-                        {Math.round(zoom * 100)}%
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setZoom((z) => Number(clamp(z + 0.15, 0.35, 3.0).toFixed(2)))
-                        }
-                        title="Zoom In (Cmd/Ctrl +)"
-                        className="h-6 w-6 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-subtle transition-colors"
-                      >
-                        <ZoomIn className="w-3.5 h-3.5" />
-                      </button>
-                      {Math.abs(zoom - 1) > 0.02 && (
-                        <button
-                          type="button"
-                          onClick={() => setZoom(1)}
-                          className="h-6 px-1.5 text-[10.5px] font-medium text-select-text bg-select-soft rounded ml-0.5 transition-colors whitespace-nowrap"
-                        >
-                          Fit
-                        </button>
-                      )}
-                    </div>
-
-                    <span className="hidden 2xl:inline font-studio-mono text-[11px] text-fg-subtle whitespace-nowrap">
-                      Pinch / Ctrl+Scroll zoom · Click text to edit
-                    </span>
-                  </div>
-                </div>
-
-                {/* 16:9 Interactive Zoomable & Editable Stage */}
+              /* PURE BREATHABLE FIGMA UI3 CANVAS STAGE (~85% VIEWPORT FOCUS) */
+              <div className="flex-1 min-h-0 relative flex flex-col px-6 pt-4 pb-16 overflow-hidden">
                 <div className="flex-1 min-h-0 w-full">
                   <SlideCanvas
                     slide={activeSlide}
@@ -1874,355 +2245,154 @@ export default function App() {
                   />
                 </div>
 
-                {/* FULL ELEMENT EDITOR BAR (Geometry · Typography · Radius · Fill · Actions) */}
-                {selectedElement && (
-                  <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3.5 py-2 bg-surface border border-border rounded-md text-[12px]">
-                    {/* Left: Tag + Editable X / Y / W / H Geometry */}
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <span className="font-semibold text-fg whitespace-nowrap">
-                        {selectedElement.hierarchyTag}
-                      </span>
+                {/* FIGMA UI3 FLOATING BOTTOM CANVAS ACTION BAR */}
+                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)] bg-raised/95 backdrop-blur-md border border-border rounded-xl shadow-[0_8px_28px_rgba(15,23,42,0.12)] px-2 py-1.5 flex items-center gap-1.5 overflow-x-auto">
+                  <button
+                    type="button"
+                    onClick={() => regenerateActiveSlide(undefined, false)}
+                    title="Generate New Layout (Space)"
+                    className="h-8 px-3 bg-select hover:opacity-90 text-white text-[12px] font-medium rounded-lg flex items-center gap-1.5 transition-opacity whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Generate</span>
+                  </button>
 
-                      <div className="flex items-center gap-1.5 font-studio-mono text-[11px]">
-                        {(
-                          [
-                            { key: 'x', label: 'X', val: selectedElement.x },
-                            { key: 'y', label: 'Y', val: selectedElement.y },
-                            { key: 'w', label: 'W', val: selectedElement.w },
-                            { key: 'h', label: 'H', val: selectedElement.h },
-                          ] as { key: 'x' | 'y' | 'w' | 'h'; label: string; val: number }[]
-                        ).map((dim) => (
-                          <label
-                            key={dim.key}
-                            className="flex items-center gap-1 px-1.5 h-7 rounded bg-subtle border border-border"
-                          >
-                            <span className="text-fg-subtle">{dim.label}</span>
-                            <input
-                              type="number"
-                              value={Math.round(dim.val)}
-                              onChange={(e) =>
-                                handleNumericGeometryChange(
-                                  selectedElement.id,
-                                  dim.key,
-                                  Number(e.target.value)
-                                )
-                              }
-                              className="w-11 bg-transparent text-fg outline-none tabular-nums"
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    </div>
+                  <button
+                    type="button"
+                    onClick={() => regenerateActiveSlide(undefined, true)}
+                    title="Explore Unlocked Styles & Colors"
+                    className="h-8 px-2.5 bg-subtle hover:bg-muted text-fg text-[12px] font-medium rounded-lg flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Explore</span>
+                  </button>
 
-                    {/* Center: Typography Override + Font Scale + Alignment + Radius */}
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <select
-                        value={selectedElement.headingFontOverride || ''}
-                        onChange={(e) => {
-                          const v = e.target.value || undefined;
-                          handlePatchElement(selectedElement.id, {
-                            headingFontOverride: v,
-                            bodyFontOverride: v,
-                          });
-                        }}
-                        title="Per-Element Font Override"
-                        className="h-7 px-2 rounded bg-subtle border border-border text-[11.5px] text-fg outline-none max-w-[140px]"
-                      >
-                        <option value="">Deck Font</option>
-                        {elementFontChoices.map((font) => (
-                          <option key={font} value={font}>
-                            {font}
-                          </option>
-                        ))}
-                      </select>
+                  <div className="h-5 w-px bg-border mx-0.5 shrink-0" />
 
-                      {/* Font Scale Stepper */}
-                      <div className="flex items-center h-7 rounded bg-subtle border border-border px-0.5">
-                        <button
-                          type="button"
-                          title="Decrease Element Font Size"
-                          onClick={() =>
-                            handlePatchElement(selectedElement.id, {
-                              fontScale: Number(
-                                clamp((selectedElement.fontScale ?? 1) - 0.1, 0.6, 1.8).toFixed(2)
-                              ),
-                            })
-                          }
-                          className="h-6 px-1.5 text-[11px] font-medium text-fg-muted hover:text-fg rounded"
-                        >
-                          A-
-                        </button>
-                        <button
-                          type="button"
-                          title="Reset Element Font Scale"
-                          onClick={() =>
-                            handlePatchElement(selectedElement.id, { fontScale: 1 })
-                          }
-                          className="h-6 px-1 font-studio-mono text-[10.5px] tabular-nums text-fg"
-                        >
-                          {Math.round((selectedElement.fontScale ?? 1) * 100)}%
-                        </button>
-                        <button
-                          type="button"
-                          title="Increase Element Font Size"
-                          onClick={() =>
-                            handlePatchElement(selectedElement.id, {
-                              fontScale: Number(
-                                clamp((selectedElement.fontScale ?? 1) + 0.1, 0.6, 1.8).toFixed(2)
-                              ),
-                            })
-                          }
-                          className="h-6 px-1.5 text-[11px] font-medium text-fg-muted hover:text-fg rounded"
-                        >
-                          A+
-                        </button>
-                      </div>
+                  <button
+                    type="button"
+                    onClick={handleUndo}
+                    disabled={past.length === 0}
+                    title="Undo (Cmd/Ctrl+Z)"
+                    className="h-8 w-8 flex items-center justify-center rounded-lg text-fg-muted hover:text-fg hover:bg-subtle disabled:opacity-35 transition-colors shrink-0"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRedo}
+                    disabled={future.length === 0}
+                    title="Redo (Cmd/Ctrl+Shift+Z)"
+                    className="h-8 w-8 flex items-center justify-center rounded-lg text-fg-muted hover:text-fg hover:bg-subtle disabled:opacity-35 transition-colors shrink-0"
+                  >
+                    <Redo2 className="w-3.5 h-3.5" />
+                  </button>
 
-                      {/* Text Case: Normal · UPPERCASE · Title Case · lowercase */}
-                      <div
-                        title="Text Case (Normal / UPPERCASE / Title Case / lowercase)"
-                        className="flex items-center h-7 rounded bg-subtle border border-border p-0.5"
-                      >
-                        {(
-                          [
-                            { id: 'none', label: 'Aa', title: 'Normal Case' },
-                            { id: 'uppercase', label: 'AA', title: 'UPPERCASE (Caps Lock)' },
-                            { id: 'capitalize', label: 'Tt', title: 'Title Case' },
-                            { id: 'lowercase', label: 'aa', title: 'lowercase' },
-                          ] as { id: TextCaseMode; label: string; title: string }[]
-                        ).map((opt) => {
-                          const active = (selectedElement.textTransform || 'none') === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              title={opt.title}
-                              onClick={() =>
-                                handlePatchElement(selectedElement.id, { textTransform: opt.id })
-                              }
-                              className={`h-6 px-1.5 text-[10.5px] font-semibold rounded transition-colors ${
-                                active
-                                  ? 'bg-surface text-fg shadow-xs'
-                                  : 'text-fg-muted hover:text-fg'
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
+                  <div className="h-5 w-px bg-border mx-0.5 shrink-0" />
 
-                      {/* Font Style: Bold · Italic · Underline */}
-                      <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                        <button
-                          type="button"
-                          title="Toggle Bold"
-                          onClick={() =>
-                            handlePatchElement(selectedElement.id, {
-                              fontWeightOverride:
-                                selectedElement.fontWeightOverride === 'bold' ? 'normal' : 'bold',
-                            })
-                          }
-                          className={`h-6 w-6 flex items-center justify-center rounded transition-colors ${
-                            selectedElement.fontWeightOverride === 'bold'
-                              ? 'bg-surface text-fg shadow-xs'
-                              : 'text-fg-muted hover:text-fg'
-                          }`}
-                        >
-                          <Bold className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Toggle Italic"
-                          onClick={() =>
-                            handlePatchElement(selectedElement.id, {
-                              fontStyleOverride:
-                                selectedElement.fontStyleOverride === 'italic'
-                                  ? 'normal'
-                                  : 'italic',
-                            })
-                          }
-                          className={`h-6 w-6 flex items-center justify-center rounded transition-colors ${
-                            selectedElement.fontStyleOverride === 'italic'
-                              ? 'bg-surface text-fg shadow-xs'
-                              : 'text-fg-muted hover:text-fg'
-                          }`}
-                        >
-                          <Italic className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Toggle Underline"
-                          onClick={() =>
-                            handlePatchElement(selectedElement.id, {
-                              textDecorationOverride:
-                                selectedElement.textDecorationOverride === 'underline'
-                                  ? 'none'
-                                  : 'underline',
-                            })
-                          }
-                          className={`h-6 w-6 flex items-center justify-center rounded transition-colors ${
-                            selectedElement.textDecorationOverride === 'underline'
-                              ? 'bg-surface text-fg shadow-xs'
-                              : 'text-fg-muted hover:text-fg'
-                          }`}
-                        >
-                          <Underline className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                  <label
+                    title="Color Specimen Mode: Show live #HEX & Color Name on unedited cards"
+                    className="h-8 px-2 rounded-lg hover:bg-subtle flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap shrink-0"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={activeSlide.specimenMode !== false}
+                      onChange={(e) => handleToggleSpecimenMode(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-select cursor-pointer"
+                    />
+                    <span className="text-[11.5px] font-medium text-fg">Specimen</span>
+                  </label>
 
-                      {/* Letter Spacing (Tracking) & Line Height (Leading) */}
-                      <select
-                        value={
-                          selectedElement.letterSpacingOverride !== undefined
-                            ? String(selectedElement.letterSpacingOverride)
-                            : ''
-                        }
-                        onChange={(e) =>
-                          handlePatchElement(selectedElement.id, {
-                            letterSpacingOverride:
-                              e.target.value === '' ? undefined : Number(e.target.value),
-                          })
-                        }
-                        title="Letter Spacing (Tracking)"
-                        className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
-                      >
-                        <option value="">Track</option>
-                        <option value="-0.04">Tight</option>
-                        <option value="0">Normal</option>
-                        <option value="0.06">Wide</option>
-                        <option value="0.14">Ultra</option>
-                      </select>
+                  <label
+                    title="Fix Auto Layout: Resizing one shape automatically adjusts neighbors"
+                    className="h-8 px-2 rounded-lg hover:bg-subtle flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap shrink-0"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={fixAutoLayout}
+                      onChange={(e) => setFixAutoLayout(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-select cursor-pointer"
+                    />
+                    <span className="text-[11.5px] font-medium text-fg">Auto Layout</span>
+                  </label>
 
-                      <select
-                        value={
-                          selectedElement.lineHeightOverride !== undefined
-                            ? String(selectedElement.lineHeightOverride)
-                            : ''
-                        }
-                        onChange={(e) =>
-                          handlePatchElement(selectedElement.id, {
-                            lineHeightOverride:
-                              e.target.value === '' ? undefined : Number(e.target.value),
-                          })
-                        }
-                        title="Line Height (Leading)"
-                        className="h-7 px-1.5 rounded bg-subtle border border-border text-[11px] text-fg outline-none"
-                      >
-                        <option value="">Lead</option>
-                        <option value="1.05">1.05×</option>
-                        <option value="1.25">1.25×</option>
-                        <option value="1.5">1.50×</option>
-                        <option value="1.75">1.75×</option>
-                      </select>
+                  <button
+                    type="button"
+                    onClick={() => setShowXRay((v) => !v)}
+                    title="Toggle Design X-Ray Grid"
+                    className={`h-8 w-8 flex items-center justify-center rounded-lg transition-colors shrink-0 ${
+                      showXRay
+                        ? 'bg-select-soft text-select-text'
+                        : 'text-fg-muted hover:text-fg hover:bg-subtle'
+                    }`}
+                  >
+                    <ScanLine className="w-3.5 h-3.5" />
+                  </button>
 
-                      {/* Text Alignment */}
-                      <div className="flex items-center h-7 rounded bg-subtle border border-border p-0.5">
-                        {(
-                          [
-                            { id: 'left', Icon: AlignLeft },
-                            { id: 'center', Icon: AlignCenter },
-                            { id: 'right', Icon: AlignRight },
-                          ] as const
-                        ).map(({ id, Icon }) => {
-                          const active = (selectedElement.align || 'left') === id;
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              title={`Align ${id}`}
-                              onClick={() => handlePatchElement(selectedElement.id, { align: id })}
-                              className={`h-6 w-6 flex items-center justify-center rounded transition-colors ${
-                                active
-                                  ? 'bg-surface text-fg shadow-xs'
-                                  : 'text-fg-muted hover:text-fg'
-                              }`}
-                            >
-                              <Icon className="w-3.5 h-3.5" />
-                            </button>
-                          );
-                        })}
-                      </div>
+                  <div className="h-5 w-px bg-border mx-0.5 shrink-0" />
 
-                      {/* Corner Radius */}
-                      <label
-                        title="Element Corner Radius (px)"
-                        className="flex items-center gap-1 px-1.5 h-7 rounded bg-subtle border border-border font-studio-mono text-[11px]"
-                      >
-                        <span className="text-fg-subtle">R</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={48}
-                          value={
-                            selectedElement.cornerRadiusOverride !== undefined
-                              ? selectedElement.cornerRadiusOverride
-                              : activeSlide.dna.cornerRadius
-                          }
-                          onChange={(e) =>
-                            handlePatchElement(selectedElement.id, {
-                              cornerRadiusOverride: clamp(Number(e.target.value) || 0, 0, 48),
-                            })
-                          }
-                          className="w-9 bg-transparent text-fg outline-none tabular-nums"
-                        />
-                      </label>
-                    </div>
-
-                    {/* Right: Container Fill + Duplicate + Delete */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {(
-                        [
-                          { value: 'surface', label: 'Surface' },
-                          { value: 'surfaceAlt', label: 'Alt' },
-                          { value: 'accent', label: 'Accent' },
-                          { value: 'accentSoft', label: 'Tint' },
-                          { value: 'none', label: 'None' },
-                        ] as { value: ElementFillType; label: string }[]
-                      ).map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => handleUpdateElementFill(selectedElement.id, opt.value)}
-                          className={`h-7 px-2 text-[11px] font-medium rounded transition-colors ${
-                            selectedElement.fillType === opt.value
-                              ? 'bg-inverse text-inverse-fg'
-                              : 'bg-subtle text-fg-muted hover:bg-muted hover:text-fg'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-
-                      <div className="h-4 w-px bg-border mx-0.5" />
-
-                      <button
-                        type="button"
-                        onClick={() => handleDuplicateElement(selectedElement.id)}
-                        title="Duplicate Element (Cmd/Ctrl+D)"
-                        className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-fg hover:bg-muted transition-colors"
-                      >
-                        <CopyPlus className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={activeSlide.elements.length <= 1}
-                        onClick={() => handleDeleteElement(selectedElement.id)}
-                        title="Delete Element (Delete)"
-                        className="h-7 w-7 flex items-center justify-center rounded bg-subtle text-fg-muted hover:text-red-500 hover:bg-muted disabled:opacity-35 transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                  {/* Compact Zoom Controls */}
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setZoom((z) => Number(clamp(z - 0.15, 0.35, 3.0).toFixed(2)))
+                      }
+                      title="Zoom Out (Cmd/Ctrl -)"
+                      className="h-7 w-7 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-subtle"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setZoom(1)}
+                      title="Reset Zoom to Fit (Cmd/Ctrl 0)"
+                      className="h-7 px-1.5 font-studio-mono text-[11px] font-medium tabular-nums text-fg hover:bg-subtle rounded whitespace-nowrap"
+                    >
+                      {Math.round(zoom * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setZoom((z) => Number(clamp(z + 0.15, 0.35, 3.0).toFixed(2)))
+                      }
+                      title="Zoom In (Cmd/Ctrl +)"
+                      className="h-7 w-7 flex items-center justify-center rounded text-fg-muted hover:text-fg hover:bg-subtle"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                )}
+
+                  <div className="h-5 w-px bg-border mx-0.5 shrink-0" />
+
+                  {/* Slides Strip Toggle */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFilmstripMode((m) => (m === 'hidden' ? 'compact' : 'hidden'))
+                    }
+                    title={filmstripMode === 'hidden' ? 'Show Deck Slides' : 'Hide Deck Slides'}
+                    className={`h-8 px-2.5 rounded-lg text-[11.5px] font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                      filmstripMode !== 'hidden'
+                        ? 'bg-subtle text-fg'
+                        : 'text-fg-muted hover:text-fg hover:bg-subtle'
+                    }`}
+                  >
+                    <PanelBottom className="w-3.5 h-3.5" />
+                    <span className="font-studio-mono">
+                      {String(activeSlideIndex + 1).padStart(2, '0')}/{slides.length}
+                    </span>
+                  </button>
+                </div>
               </div>
             )}
 
-            {/* BOTTOM MULTI-SLIDE DECK FILMSTRIP */}
+            {/* HIDEABLE / COMPACTABLE MULTI-SLIDE DECK FILMSTRIP */}
             <DeckFilmstrip
               slides={slides}
               activeSlideId={activeSlide.id}
+              mode={filmstripMode}
+              onChangeMode={setFilmstripMode}
               onSelectSlide={(id) => {
                 setActiveSlideId(id);
                 setSelectedElementId(null);
@@ -2241,6 +2411,14 @@ export default function App() {
         <AiDeckCompiler
           deckDNA={deckDNA}
           onApplyCompiledDeck={handleApplyCompiledDeck}
+        />
+      )}
+
+      {/* WORKSPACE 4: BOARDUI-STYLE DOCS, PROTOCOL-FIRST MCP, AGENT SKILL & LIVE RTL */}
+      {workspaceTab === 'docs' && (
+        <DocsHub
+          deckDNA={deckDNA}
+          onJumpToStudio={() => setWorkspaceTab('studio')}
         />
       )}
 

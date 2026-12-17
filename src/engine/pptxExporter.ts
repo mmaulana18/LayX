@@ -5,18 +5,11 @@ import {
   LayoutElement,
   PaletteTokens,
 } from '../types/layout';
-import { CANVAS_H, CANVAS_W } from './mathUtils';
+import { getSlideDimensions } from './canvasMetrics';
 import { computeAdaptiveFontSize, getModularTypeScale } from './typographyEngine';
 import { contrastRatio } from './colorEngine';
 import { applyTextCase, resolveElementDisplayContent } from './colorSpecimenEngine';
 
-const SLIDE_W_IN = 13.333;
-const SLIDE_H_IN = 7.5;
-
-const toX = (px: number) => Number(((px / CANVAS_W) * SLIDE_W_IN).toFixed(4));
-const toY = (px: number) => Number(((px / CANVAS_H) * SLIDE_H_IN).toFixed(4));
-/** Exact 1920x1080px -> 960x540pt (13.333x7.5in @ 72dpi) conversion */
-const toPt = (px: number) => Math.max(8, Math.round(px * 0.5));
 const cleanHex = (hex: string) => hex.replace(/^#/, '').toUpperCase();
 
 function resolveFillAndText(fillType: ElementFillType, palette: PaletteTokens) {
@@ -72,7 +65,9 @@ function addNativeContainerShape(
   pptxSlide: PptxGenJS.Slide,
   el: LayoutElement,
   slide: GeneratedSlide,
-  bgHex: string
+  bgHex: string,
+  toX: (px: number) => number,
+  toY: (px: number) => number
 ) {
   const { dna } = slide;
   const { palette } = dna;
@@ -124,8 +119,11 @@ export async function exportSlidesToPptx(
   fileName = 'modula-layout-deck.pptx'
 ): Promise<void> {
   const pptx = new PptxGenJS();
-  pptx.defineLayout({ name: 'MODULA_16_9', width: SLIDE_W_IN, height: SLIDE_H_IN });
-  pptx.layout = 'MODULA_16_9';
+  const baseDims = getSlideDimensions(slides[0]?.dimensions);
+  const deckWIn = Number((baseDims.width / 144).toFixed(3));
+  const deckHIn = Number((baseDims.height / 144).toFixed(3));
+  pptx.defineLayout({ name: 'MODULA_CUSTOM', width: deckWIn, height: deckHIn });
+  pptx.layout = 'MODULA_CUSTOM';
   pptx.title = fileName.replace(/\.pptx$/i, '');
   pptx.author = 'Modula Layout Studio';
 
@@ -133,6 +131,10 @@ export async function exportSlidesToPptx(
     const rawSlide = pptx.addSlide();
     const { dna: slideDna, elements } = slide;
     const { palette } = slideDna;
+    const slideDims = getSlideDimensions(slide.dimensions);
+    const toX = (px: number) => Number(((px / slideDims.width) * deckWIn).toFixed(4));
+    const toY = (px: number) => Number(((px / slideDims.height) * deckHIn).toFixed(4));
+    const isRtl = slide.direction === 'rtl';
     const typeScale = getModularTypeScale(slideDna.typeScale);
     const specimenActive = slide.specimenMode !== false;
 
@@ -158,7 +160,7 @@ export async function exportSlidesToPptx(
         muted: el.textColorOverride || baseColors.muted,
       };
 
-      // Per-element wrapped addText applying case, weight, italic, underline, tracking & leading
+      // Per-element wrapped addText applying case, weight, italic, underline, tracking, leading & RTL
       const pptxSlide = {
         addShape: rawSlide.addShape.bind(rawSlide),
         addText: (text: string | PptxGenJS.TextProps[], opts?: PptxGenJS.TextPropsOptions) => {
@@ -180,6 +182,7 @@ export async function exportSlidesToPptx(
             typeof text === 'string' && text.trim().startsWith('#') && text.trim().length <= 9;
           const nextOpts: PptxGenJS.TextPropsOptions = {
             ...opts,
+            rtlMode: isRtl || undefined,
             fontFace: isHexStr ? 'IBM Plex Mono' : opts?.fontFace,
             bold:
               el.fontWeightOverride === 'bold'
@@ -208,11 +211,11 @@ export async function exportSlidesToPptx(
       const innerY = el.fillType === 'none' ? el.y : el.y + padY;
       const innerW = el.fillType === 'none' ? el.w : Math.max(40, el.w - padX * 2);
       const innerH = el.fillType === 'none' ? el.h : Math.max(40, el.h - padY * 2);
-      const textAlign = el.align || 'left';
+      const textAlign = el.align || (isRtl ? 'right' : 'left');
 
       // 1. Native background container shape (when filled)
       if (colors.bg) {
-        addNativeContainerShape(pptx, rawSlide, el, slide, colors.bg);
+        addNativeContainerShape(pptx, rawSlide, el, slide, colors.bg, toX, toY);
       }
 
       // 2. Role-specific native editable shapes & text boxes

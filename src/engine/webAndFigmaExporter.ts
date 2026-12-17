@@ -5,8 +5,9 @@ import {
   PaletteTokens,
   VisualDNA,
 } from '../types/layout';
-import { CANVAS_H, CANVAS_W } from './mathUtils';
+import { getSlideDimensions } from './canvasMetrics';
 import { applyTextCase, resolveElementDisplayContent } from './colorSpecimenEngine';
+import { bindDataToCustomSvg, buildNativeChartSvg } from './svgChartEngine';
 
 function escXml(str: string): string {
   return String(str)
@@ -586,8 +587,10 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
     return parts.join('');
   }
 
-  // Bar Chart
-  if (el.role === 'chart-bars' && c.bars && c.bars.length > 0) {
+  // Interactive Data Viz & Custom SVG Charts
+  if (el.role === 'chart-bars' && ((c.bars && c.bars.length > 0) || c.customSvgChart?.rawSvg)) {
+    const bars = c.bars || [];
+    const chartKind = c.chartKind || 'bar';
     let cursorY = iy;
     if (c.title) {
       parts.push(
@@ -606,14 +609,55 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
       );
       cursorY += 44;
     }
+
+    const availH = Math.max(100, iy + ih - cursorY);
+
+    if (chartKind === 'custom-svg' && c.customSvgChart?.rawSvg) {
+      const boundSvg = bindDataToCustomSvg(c.customSvgChart, bars, palette, fg);
+      const innerSvg = boundSvg
+        .replace(/<\?xml[^>]*\?>/gi, '')
+        .replace(/<svg\b/i, `<svg x="${Math.round(ix)}" y="${Math.round(cursorY)}" width="${Math.round(iw)}" height="${Math.round(availH)}"`);
+      parts.push(`<g id="Custom SVG Chart">${innerSvg}</g>`);
+      parts.push('</g>');
+      return parts.join('');
+    }
+
+    if (
+      chartKind === 'horizontal-bar' ||
+      chartKind === 'line' ||
+      chartKind === 'area' ||
+      chartKind === 'donut' ||
+      chartKind === 'funnel'
+    ) {
+      const nativeSvg = buildNativeChartSvg({
+        kind: chartKind,
+        bars,
+        width: Math.round(iw),
+        height: Math.round(availH),
+        accent: palette.accent,
+        accentSoft: palette.accentSoft,
+        border: palette.border,
+        textColor: fg,
+        mutedColor: muted,
+        fontFamily: bodyFont,
+        isAccentFill: el.fillType === 'accent',
+      }).replace(
+        /<svg\b/i,
+        `<svg x="${Math.round(ix)}" y="${Math.round(cursorY)}" width="${Math.round(iw)}" height="${Math.round(availH)}"`
+      );
+      parts.push(`<g id="Data Visualization">${nativeSvg}</g>`);
+      parts.push('</g>');
+      return parts.join('');
+    }
+
     const barGap = 18;
-    const barW = (iw - barGap * (c.bars.length - 1)) / c.bars.length;
+    const barW = (iw - barGap * Math.max(0, bars.length - 1)) / Math.max(1, bars.length);
     const plotH = Math.max(80, iy + ih - cursorY - 38);
-    c.bars.forEach((b, idx) => {
+    bars.forEach((b, idx) => {
       const bh = Math.max(20, Math.round((Math.min(100, b.value) / 100) * plotH));
       const bx = ix + idx * (barW + barGap);
       const by = cursorY + plotH - bh;
-      const isLast = idx === c.bars!.length - 1;
+      const isLast = idx === bars.length - 1;
       parts.push(`<g id="Bar ${idx + 1}">`);
       parts.push(
         `<rect id="Column" x="${Math.round(bx)}" y="${Math.round(by)}" width="${Math.round(barW)}" height="${bh}" rx="6" fill="${isLast ? palette.accent : palette.accentSoft}" />`
@@ -1253,23 +1297,26 @@ function renderElementSvg(rawEl: LayoutElement, slide: GeneratedSlide, orderIdx:
 }
 
 function renderSlideGroupInner(slide: GeneratedSlide, slideIndex: number): string {
+  const { width: slideW, height: slideH } = getSlideDimensions(slide.dimensions);
   const bg = slide.dna.palette.background;
   const children = slide.elements
     .map((el, idx) => renderElementSvg(el, slide, idx))
     .join('');
   const frameName = `Slide ${String(slideIndex + 1).padStart(2, '0')} - ${slide.name}`;
   return `<g id="${cleanLayerName(frameName)}">
-    <rect id="Canvas Background" width="${CANVAS_W}" height="${CANVAS_H}" fill="${bg}" />
+    <rect id="Canvas Background" width="${slideW}" height="${slideH}" fill="${bg}" />
     ${children}
   </g>`;
 }
 
 /**
- * Generates a single 1920x1080 Figma-native editable SVG frame.
+ * Generates a single Figma-native editable SVG frame matching the slide's exact dimensions & direction.
  * Copying & pasting (Cmd/Ctrl+V) directly into Figma or Figma Slides produces editable vector & text layers.
  */
 export function renderSlideToFigmaSvg(slide: GeneratedSlide, slideIndex = 0): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${CANVAS_W}" height="${CANVAS_H}" viewBox="0 0 ${CANVAS_W} ${CANVAS_H}" fill="none">
+  const { width: slideW, height: slideH } = getSlideDimensions(slide.dimensions);
+  const dirAttr = slide.direction === 'rtl' ? ' direction="rtl"' : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${slideW}" height="${slideH}" viewBox="0 0 ${slideW} ${slideH}"${dirAttr} fill="none">
   ${renderSlideGroupInner(slide, slideIndex)}
 </svg>`;
 }
@@ -1285,15 +1332,17 @@ export function renderDeckToFigmaSvg(slides: GeneratedSlide[]): string {
   const cols = slides.length <= 3 ? slides.length : 2;
   const rows = Math.ceil(slides.length / cols);
   const gap = 120;
-  const totalW = cols * CANVAS_W + (cols - 1) * gap;
-  const totalH = rows * CANVAS_H + (rows - 1) * gap;
+  const maxW = Math.max(...slides.map((s) => getSlideDimensions(s.dimensions).width));
+  const maxH = Math.max(...slides.map((s) => getSlideDimensions(s.dimensions).height));
+  const totalW = cols * maxW + (cols - 1) * gap;
+  const totalH = rows * maxH + (rows - 1) * gap;
 
   const frames = slides
     .map((slide, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
-      const tx = col * (CANVAS_W + gap);
-      const ty = row * (CANVAS_H + gap);
+      const tx = col * (maxW + gap);
+      const ty = row * (maxH + gap);
       return `<g transform="translate(${tx}, ${ty})">${renderSlideGroupInner(slide, idx)}</g>`;
     })
     .join('\n  ');
@@ -1371,6 +1420,7 @@ export async function copyDeckSvgToClipboard(slides: GeneratedSlide[]): Promise<
  * Exports a crisp 1920x1080 PNG image of the current slide (for Notion, LinkedIn, Slack, Keynote).
  */
 export async function exportSlideToPng(slide: GeneratedSlide, index = 0): Promise<boolean> {
+  const { width: slideW, height: slideH } = getSlideDimensions(slide.dimensions);
   const svg = renderSlideToFigmaSvg(slide, index);
   const svgBlob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(svgBlob);
@@ -1380,8 +1430,8 @@ export async function exportSlideToPng(slide: GeneratedSlide, index = 0): Promis
     img.onload = () => {
       try {
         const canvas = document.createElement('canvas');
-        canvas.width = CANVAS_W;
-        canvas.height = CANVAS_H;
+        canvas.width = slideW;
+        canvas.height = slideH;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           URL.revokeObjectURL(url);
@@ -1389,8 +1439,8 @@ export async function exportSlideToPng(slide: GeneratedSlide, index = 0): Promis
           return;
         }
         ctx.fillStyle = slide.dna.palette.background;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-        ctx.drawImage(img, 0, 0, CANVAS_W, CANVAS_H);
+        ctx.fillRect(0, 0, slideW, slideH);
+        ctx.drawImage(img, 0, 0, slideW, slideH);
         URL.revokeObjectURL(url);
 
         canvas.toBlob((pngBlob) => {
@@ -1497,6 +1547,10 @@ export function exportSlidesToPdfPrint(
     return;
   }
 
+  const firstDims = getSlideDimensions(slides[0]?.dimensions);
+  const pageWIn = Number((firstDims.width / 144).toFixed(3));
+  const pageHIn = Number((firstDims.height / 144).toFixed(3));
+
   doc.open();
   doc.write(`<!DOCTYPE html>
 <html lang="en">
@@ -1505,10 +1559,10 @@ export function exportSlidesToPdfPrint(
   <title>${escXml(deckTitle)}</title>
   ${googleFontLinks}
   <style>
-    @page { size: 13.333in 7.5in; margin: 0; }
+    @page { size: ${pageWIn}in ${pageHIn}in; margin: 0; }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { background: #ffffff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .page { width: 13.333in; height: 7.5in; page-break-after: always; overflow: hidden; }
+    .page { width: ${pageWIn}in; height: ${pageHIn}in; page-break-after: always; overflow: hidden; }
     .page:last-child { page-break-after: auto; }
     .page svg { width: 100%; height: 100%; display: block; }
   </style>
@@ -1556,6 +1610,12 @@ export function exportSlidesToHtmlDeck(
     )
     .join('\n');
 
+  const firstDims = getSlideDimensions(slides[0]?.dimensions);
+  const ratioW = firstDims.width;
+  const ratioH = firstDims.height;
+  const printWIn = Number((ratioW / 144).toFixed(3));
+  const printHIn = Number((ratioH / 144).toFixed(3));
+
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1567,7 +1627,7 @@ export function exportSlidesToHtmlDeck(
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { width: 100%; height: 100%; background: #0c0d10; color: #f4f5f7; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
     #stage { position: relative; width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; }
-    .slide { display: none; width: min(100vw, calc(100vh * 16 / 9)); height: min(100vh, calc(100vw * 9 / 16)); box-shadow: 0 24px 64px rgba(0,0,0,0.45); }
+    .slide { display: none; width: min(100vw, calc(100vh * ${ratioW} / ${ratioH})); height: min(100vh, calc(100vw * ${ratioH} / ${ratioW})); box-shadow: 0 24px 64px rgba(0,0,0,0.45); }
     .slide.active { display: block; animation: fadeIn 180ms ease-out; }
     .slide svg { width: 100%; height: 100%; display: block; }
     @keyframes fadeIn { from { opacity: 0.4; transform: scale(0.995); } to { opacity: 1; transform: scale(1); } }
@@ -1576,11 +1636,11 @@ export function exportSlidesToHtmlDeck(
     #hud button { background: transparent; border: none; color: #f4f5f7; cursor: pointer; font-size: 12px; padding: 2px 6px; border-radius: 4px; }
     #hud button:hover { background: rgba(255,255,255,0.14); }
     @media print {
-      @page { size: 13.333in 7.5in; margin: 0; }
+      @page { size: ${printWIn}in ${printHIn}in; margin: 0; }
       html, body { background: #fff; overflow: visible; height: auto; }
       #stage { display: block; height: auto; }
       #hud { display: none !important; }
-      .slide { display: block !important; width: 13.333in; height: 7.5in; page-break-after: always; box-shadow: none; }
+      .slide { display: block !important; width: ${printWIn}in; height: ${printHIn}in; page-break-after: always; box-shadow: none; }
     }
   </style>
 </head>

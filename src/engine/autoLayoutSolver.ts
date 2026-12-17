@@ -8,6 +8,8 @@ export interface AutoLayoutOptions {
   gutter: number;
   margin: number;
   snap?: number;
+  canvasW?: number;
+  canvasH?: number;
 }
 
 export interface ResizeResult {
@@ -49,12 +51,14 @@ function solveHorizontalAxis(
   const dx = snapVal(rawDx, snap);
   if (dx === 0) return { elements, coupledIds: [] };
 
+  const cW = opts.canvasW ?? CANVAS_W;
+
   // FREEFORM MODE: resize only the target element, clamped to canvas
   if (!opts.fixAutoLayout) {
     const next = elements.map((el) => {
       if (el.id !== targetId) return el;
       if (edge === 'e') {
-        const nextW = clamp(el.w + dx, MIN_EL_W, CANVAS_W - el.x);
+        const nextW = clamp(el.w + dx, MIN_EL_W, cW - el.x);
         return { ...el, w: Math.round(nextW) };
       }
       const maxRight = el.x + el.w;
@@ -128,7 +132,7 @@ function solveHorizontalAxis(
     const next = elements.map((el) => {
       if (el.id !== targetId) return el;
       if (edge === 'e') {
-        const nextW = clamp(el.w + dx, MIN_EL_W, CANVAS_W - margin - el.x);
+        const nextW = clamp(el.w + dx, MIN_EL_W, cW - margin - el.x);
         return { ...el, w: Math.round(nextW) };
       }
       const maxRight = el.x + el.w;
@@ -146,7 +150,7 @@ function solveHorizontalAxis(
     if (leftIds.has(el.id)) {
       // Left elements change width by +dx
       minDx = Math.max(minDx, MIN_EL_W - el.w);
-      maxDx = Math.min(maxDx, CANVAS_W - margin - (el.x + el.w));
+      maxDx = Math.min(maxDx, cW - margin - (el.x + el.w));
     }
     if (rightIds.has(el.id)) {
       // Right elements shift x by +dx and width by -dx
@@ -200,12 +204,14 @@ function solveVerticalAxis(
   const dy = snapVal(rawDy, snap);
   if (dy === 0) return { elements, coupledIds: [] };
 
+  const cH = opts.canvasH ?? CANVAS_H;
+
   // FREEFORM MODE
   if (!opts.fixAutoLayout) {
     const next = elements.map((el) => {
       if (el.id !== targetId) return el;
       if (edge === 's') {
-        const nextH = clamp(el.h + dy, MIN_EL_H, CANVAS_H - el.y);
+        const nextH = clamp(el.h + dy, MIN_EL_H, cH - el.y);
         return { ...el, h: Math.round(nextH) };
       }
       const maxBottom = el.y + el.h;
@@ -275,7 +281,7 @@ function solveVerticalAxis(
     const next = elements.map((el) => {
       if (el.id !== targetId) return el;
       if (edge === 's') {
-        const nextH = clamp(el.h + dy, MIN_EL_H, CANVAS_H - margin - el.y);
+        const nextH = clamp(el.h + dy, MIN_EL_H, cH - margin - el.y);
         return { ...el, h: Math.round(nextH) };
       }
       const maxBottom = el.y + el.h;
@@ -291,7 +297,7 @@ function solveVerticalAxis(
   for (const el of elements) {
     if (topIds.has(el.id)) {
       minDy = Math.max(minDy, MIN_EL_H - el.h);
-      maxDy = Math.min(maxDy, CANVAS_H - margin - (el.y + el.h));
+      maxDy = Math.min(maxDy, cH - margin - (el.y + el.h));
     }
     if (bottomIds.has(el.id)) {
       minDy = Math.max(minDy, margin - el.y);
@@ -367,14 +373,16 @@ export function solveElementResize(
 }
 
 /**
- * Moves an element freely (clamped inside 1920x1080 with crisp grid snapping).
+ * Moves an element freely (clamped inside the active canvas bounds with crisp grid snapping).
  */
 export function solveElementFreeMove(
   baseElements: LayoutElement[],
   targetId: string,
   dx: number,
   dy: number,
-  snap = 8
+  snap = 8,
+  canvasW = CANVAS_W,
+  canvasH = CANVAS_H
 ): LayoutElement[] {
   const sdx = snapVal(dx, snap);
   const sdy = snapVal(dy, snap);
@@ -382,8 +390,8 @@ export function solveElementFreeMove(
     if (el.id !== targetId) return el;
     return {
       ...el,
-      x: Math.round(clamp(el.x + sdx, 0, CANVAS_W - el.w)),
-      y: Math.round(clamp(el.y + sdy, 0, CANVAS_H - el.h)),
+      x: Math.round(clamp(el.x + sdx, 0, canvasW - el.w)),
+      y: Math.round(clamp(el.y + sdy, 0, canvasH - el.h)),
     };
   });
 }
@@ -448,6 +456,9 @@ export function solveNumericGeometryEdit(
   const target = elements.find((e) => e.id === targetId);
   if (!target || Number.isNaN(nextValue)) return elements;
 
+  const cW = opts.canvasW ?? CANVAS_W;
+  const cH = opts.canvasH ?? CANVAS_H;
+
   if (field === 'w') {
     const dx = nextValue - target.w;
     return solveElementResize(elements, targetId, 'e', dx, 0, { ...opts, snap: 1 }).elements;
@@ -457,9 +468,9 @@ export function solveNumericGeometryEdit(
     return solveElementResize(elements, targetId, 's', 0, dy, { ...opts, snap: 1 }).elements;
   }
   if (field === 'x') {
-    const clampedX = Math.round(clamp(nextValue, 0, CANVAS_W - target.w));
+    const clampedX = Math.round(clamp(nextValue, 0, cW - target.w));
     return elements.map((el) => (el.id === targetId ? { ...el, x: clampedX } : el));
   }
-  const clampedY = Math.round(clamp(nextValue, 0, CANVAS_H - target.h));
+  const clampedY = Math.round(clamp(nextValue, 0, cH - target.h));
   return elements.map((el) => (el.id === targetId ? { ...el, y: clampedY } : el));
 }

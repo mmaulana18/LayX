@@ -6,12 +6,14 @@ import {
   LayoutElement,
   PaletteTokens,
 } from '../types/layout';
-import { CANVAS_H, CANVAS_W, clamp } from '../engine/mathUtils';
+import { clamp } from '../engine/mathUtils';
 import {
   computeAdaptiveFontSize as rawComputeAdaptiveFontSize,
   getModularTypeScale,
-  loadGoogleFont,
 } from '../engine/typographyEngine';
+import { loadAnyGoogleFont } from '../engine/googleFontsCatalog';
+import { getSlideDimensions } from '../engine/canvasMetrics';
+import { bindDataToCustomSvg, buildNativeChartSvg } from '../engine/svgChartEngine';
 import { contrastRatio } from '../engine/colorEngine';
 import {
   findSwapTargetId,
@@ -167,6 +169,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
 
   const { dna, elements, guides } = slide;
   const { palette } = dna;
+  const dims = getSlideDimensions(slide.dimensions);
+  const canvasW = dims.width;
+  const canvasH = dims.height;
+  const isRtl = slide.direction === 'rtl';
   const typeScale = getModularTypeScale(dna.typeScale);
 
   const effectiveZoom = fitContainer ? clamp(zoom, 0.35, 3.0) : 1;
@@ -180,6 +186,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     fixAutoLayout,
     gutter: dna.gutter,
     margin: dna.margin,
+    canvasW,
+    canvasH,
     onElementsChange,
     onStartHistoryBatch,
     onZoomChange,
@@ -192,19 +200,21 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     fixAutoLayout,
     gutter: dna.gutter,
     margin: dna.margin,
+    canvasW,
+    canvasH,
     onElementsChange,
     onStartHistoryBatch,
     onZoomChange,
     pan,
   };
 
-  // Preload deck fonts + any per-element overridden Google fonts
+  // Preload deck fonts + any per-element overridden Google fonts (supports all 1,700+ Google Fonts)
   useEffect(() => {
-    loadGoogleFont(dna.headingFont);
-    loadGoogleFont(dna.bodyFont);
+    loadAnyGoogleFont(dna.headingFont);
+    loadAnyGoogleFont(dna.bodyFont);
     elements.forEach((el) => {
-      if (el.headingFontOverride) loadGoogleFont(el.headingFontOverride);
-      if (el.bodyFontOverride) loadGoogleFont(el.bodyFontOverride);
+      if (el.headingFontOverride) loadAnyGoogleFont(el.headingFontOverride);
+      if (el.bodyFontOverride) loadAnyGoogleFont(el.bodyFontOverride);
     });
   }, [dna.headingFont, dna.bodyFont, elements]);
 
@@ -215,14 +225,14 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     const updateScale = () => {
       const rect = node.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setFitScale(Math.min(rect.width / CANVAS_W, rect.height / CANVAS_H));
+        setFitScale(Math.min(rect.width / canvasW, rect.height / canvasH));
       }
     };
     updateScale();
     const ro = new ResizeObserver(updateScale);
     ro.observe(node);
     return () => ro.disconnect();
-  }, []);
+  }, [canvasW, canvasH]);
 
   // Reset pan automatically when zoomed back to Fit (<= 1.01)
   useEffect(() => {
@@ -349,6 +359,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
           gutter: latestRef.current.gutter,
           margin: latestRef.current.margin,
           snap: 4,
+          canvasW: latestRef.current.canvasW,
+          canvasH: latestRef.current.canvasH,
         });
         setCoupledIds(res.coupledIds);
         latestRef.current.onElementsChange?.(res.elements);
@@ -407,7 +419,15 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
             startedHistory = true;
             latestRef.current.onStartHistoryBatch?.();
           }
-          const next = solveElementFreeMove(baseElements, el.id, dx, dy, 8);
+          const next = solveElementFreeMove(
+            baseElements,
+            el.id,
+            dx,
+            dy,
+            8,
+            latestRef.current.canvasW,
+            latestRef.current.canvasH
+          );
           latestRef.current.onElementsChange?.(next);
         } else {
           // Elastic Swap-Slot drag in Fix Auto Layout mode
@@ -494,7 +514,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     const alignClass =
       el.align === 'center'
         ? 'items-center text-center'
-        : el.align === 'right'
+        : el.align === 'right' || (!el.align && isRtl)
         ? 'items-end text-right'
         : 'items-start text-left';
 
@@ -744,9 +764,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
       );
     }
 
-    // 4. CHART BARS (Editable Vector Bars)
+    // 4. INTERACTIVE DATA VIZ & CUSTOM SVG CHARTS
     if (el.role === 'chart-bars') {
       const bars = el.content.bars || [];
+      const chartKind = el.content.chartKind || 'bar';
       const titleSize = computeAdaptiveFontSize({
         boxW: el.w,
         boxH: Math.min(110, el.h * 0.24),
@@ -756,6 +777,94 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         maxPx: 42,
         maxLines: 2,
       });
+
+      const plotW = Math.max(240, el.w - padX * 2);
+      const plotH = Math.max(160, el.h - padY * 2 - (el.content.title ? 82 : 28));
+
+      // Custom Uploaded SVG Chart or Advanced Native SVG Chart kinds
+      if (chartKind === 'custom-svg' && el.content.customSvgChart?.rawSvg) {
+        const boundSvg = bindDataToCustomSvg(
+          el.content.customSvgChart,
+          bars,
+          palette,
+          colors.text
+        );
+        const svgDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(boundSvg)}`;
+        return (
+          <div
+            className="w-full h-full flex flex-col justify-between gap-3"
+            style={{ padding: `${padY}px ${padX}px` }}
+          >
+            <div className="flex flex-col gap-1">
+              {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+              {el.content.title && (
+                <div
+                  style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
+                  {...editableProps(el.id, 'title', el.content.title)}
+                >
+                  {el.content.title}
+                </div>
+              )}
+            </div>
+            <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden">
+              <img
+                src={svgDataUri}
+                alt={el.content.customSvgChart.fileName || 'Custom SVG Chart'}
+                className="w-full h-full object-contain pointer-events-none select-none"
+                draggable={false}
+              />
+            </div>
+          </div>
+        );
+      }
+
+      if (
+        chartKind === 'horizontal-bar' ||
+        chartKind === 'line' ||
+        chartKind === 'area' ||
+        chartKind === 'donut' ||
+        chartKind === 'funnel'
+      ) {
+        const chartSvg = buildNativeChartSvg({
+          kind: chartKind,
+          bars,
+          width: plotW,
+          height: plotH,
+          accent: palette.accent,
+          accentSoft: palette.accentSoft,
+          border: palette.border,
+          textColor: colors.text,
+          mutedColor: colors.muted,
+          fontFamily: activeBodyFont,
+          isAccentFill: el.fillType === 'accent',
+        });
+        const svgDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(chartSvg)}`;
+        return (
+          <div
+            className="w-full h-full flex flex-col justify-between gap-3"
+            style={{ padding: `${padY}px ${padX}px` }}
+          >
+            <div className="flex flex-col gap-1">
+              {el.content.eyebrow && <div style={eyebrowStyle}>{el.content.eyebrow}</div>}
+              <div
+                style={{ ...headingStyle, fontSize: `${titleSize}px`, fontWeight: 700 }}
+                {...editableProps(el.id, 'title', el.content.title)}
+              >
+                {el.content.title}
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden">
+              <img
+                src={svgDataUri}
+                alt={el.content.title || 'Data Visualization'}
+                className="w-full h-full object-contain pointer-events-none select-none"
+                draggable={false}
+              />
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div
           className="w-full h-full flex flex-col justify-between gap-4"
@@ -789,7 +898,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                   <span
                     className="tabular-nums"
                     style={{
-                      fontFamily: `'${dna.headingFont}', sans-serif`,
+                      fontFamily: `'${activeHeadingFont}', sans-serif`,
                       color: i === 0 ? colors.accent : colors.text,
                       fontSize: '20px',
                       fontWeight: 700,
@@ -2397,8 +2506,8 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
     );
   };
 
-  const fittedW = Math.max(160, Math.floor(CANVAS_W * effectiveScale));
-  const fittedH = Math.max(90, Math.floor(CANVAS_H * effectiveScale));
+  const fittedW = Math.max(120, Math.floor(canvasW * effectiveScale));
+  const fittedH = Math.max(90, Math.floor(canvasH * effectiveScale));
   const selectedEl = interactive
     ? elements.find((item) => item.id === selectedElementId) || null
     : null;
@@ -2420,7 +2529,12 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                 ? 'cursor-grab'
                 : ''
             } ${className}`
-          : `relative w-full aspect-video overflow-hidden select-none ${className}`
+          : `relative w-full overflow-hidden select-none ${className}`
+      }
+      style={
+        !fitContainer
+          ? { aspectRatio: `${canvasW} / ${canvasH}` }
+          : undefined
       }
       onClick={() => interactive && !isPanning && onSelectElement?.(null)}
     >
@@ -2444,9 +2558,10 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         }
       >
         <div
+          dir={isRtl ? 'rtl' : 'ltr'}
           style={{
-            width: `${CANVAS_W}px`,
-            height: `${CANVAS_H}px`,
+            width: `${canvasW}px`,
+            height: `${canvasH}px`,
             transform: `scale(${effectiveScale})`,
             transformOrigin: 'top left',
             backgroundColor: palette.background,
@@ -2595,13 +2710,13 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
         {/* DESIGN X-RAY OVERLAY */}
         {showXRay && (
           <div className="absolute inset-0 pointer-events-none z-30">
-            <svg width={CANVAS_W} height={CANVAS_H} viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}>
+            <svg width={canvasW} height={canvasH} viewBox={`0 0 ${canvasW} ${canvasH}`}>
               {/* Safe Margin Frame */}
               <rect
                 x={guides.margin}
                 y={guides.margin}
-                width={CANVAS_W - guides.margin * 2}
-                height={CANVAS_H - guides.margin * 2}
+                width={canvasW - guides.margin * 2}
+                height={canvasH - guides.margin * 2}
                 fill="none"
                 stroke="#2563EB"
                 strokeWidth="2"
@@ -2626,7 +2741,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                           x1={line.position}
                           y1={guides.margin}
                           x2={line.position}
-                          y2={CANVAS_H - guides.margin}
+                          y2={canvasH - guides.margin}
                           stroke={strokeColor}
                           strokeWidth={line.kind === 'column' ? '1.5' : '2.2'}
                           strokeDasharray={line.kind === 'column' ? '6 6' : '12 6'}
@@ -2652,7 +2767,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                       <line
                         x1={guides.margin}
                         y1={line.position}
-                        x2={CANVAS_W - guides.margin}
+                        x2={canvasW - guides.margin}
                         y2={line.position}
                         stroke={strokeColor}
                         strokeWidth="2.2"
@@ -2686,7 +2801,7 @@ export const SlideCanvas: React.FC<SlideCanvasProps> = ({
                     : el.tier === 'secondary'
                     ? '#0D9488'
                     : '#7C3AED';
-                const areaPct = Math.round(((el.w * el.h) / (CANVAS_W * CANVAS_H)) * 100);
+                const areaPct = Math.round(((el.w * el.h) / (canvasW * canvasH)) * 100);
                 return (
                   <g key={`xray-${el.id}`}>
                     <rect

@@ -40,6 +40,39 @@ export type TypeScaleRatio = 1.25 | 1.333;
 
 export type TextCaseMode = 'none' | 'uppercase' | 'lowercase' | 'capitalize';
 
+export type SizeUnit = 'px' | 'pt' | 'cm' | 'mm';
+
+export type TextDirection = 'ltr' | 'rtl';
+
+export interface CanvasDimensions {
+  /** Always stored in canonical px for rendering and layout math */
+  width: number;
+  height: number;
+  /** Display/editing unit selected by user */
+  unit: SizeUnit;
+  /** Preset identifier ('16:9', '4:3', '1:1', '4:5', '9:16', 'a4-landscape', 'a4-portrait', 'custom') */
+  presetId: string;
+  /** Human-readable aspect ratio label (e.g. '16:9', '297×210mm', 'custom') */
+  ratioLabel?: string;
+}
+
+export type ChartKind =
+  | 'bar'
+  | 'horizontal-bar'
+  | 'line'
+  | 'area'
+  | 'donut'
+  | 'funnel'
+  | 'custom-svg';
+
+export interface CustomSvgChartSpec {
+  rawSvg: string;
+  detectedMode: 'layer-bound' | 'auto-bars' | 'auto-ring' | 'auto-line' | 'static';
+  boundCount: number;
+  syncPalette: boolean;
+  fileName?: string;
+}
+
 export type ColorMode = 'auto' | 'custom';
 
 export type ElementTier = 'header' | 'hero' | 'secondary' | 'micro' | 'connector';
@@ -373,6 +406,10 @@ export interface ElementContent {
   iconKind?: GeometricIconKind;
   /** Device mockup style (AI-Agents / mobile showcase style) */
   deviceVariant?: 'phone' | 'dual-phone' | 'laptop';
+  /** Interactive Data Visualization chart kind */
+  chartKind?: ChartKind;
+  /** Uploaded Custom SVG chart with automatic or layer-ID data binding */
+  customSvgChart?: CustomSvgChartSpec;
 }
 
 export interface LayoutElement {
@@ -436,6 +473,10 @@ export interface GeneratedSlide {
   overrideDNA: boolean;
   /** When true, unedited box copy dynamically shows #HEX phase, Color Name title, and Color Description */
   specimenMode?: boolean;
+  /** Custom canvas dimensions & aspect ratio (defaults to 1920x1080 px / 16:9) */
+  dimensions?: CanvasDimensions;
+  /** Reading & layout direction (LTR or RTL for Arabic/Hebrew/Persian) */
+  direction?: TextDirection;
   dna: VisualDNA;
   elements: LayoutElement[];
   guides: GuideOverlayData;
